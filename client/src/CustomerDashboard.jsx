@@ -1,0 +1,1172 @@
+
+import { useRef, useState, useEffect } from "react";
+import { createWorker } from "tesseract.js";
+import "./CustomerDashboard.css";
+
+function CustomerDashboard({ onLogout }) {
+  const [medicine, setMedicine] = useState("");
+  const [activePage, setActivePage] = useState("Dashboard");
+  const [selectedImage, setSelectedImage] = useState(null);
+  const [imagePreview, setImagePreview] = useState("");
+  const [searchMessage, setSearchMessage] = useState("");
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [wishlist, setWishlist] = useState([]);
+  const [selectedPharmacy, setSelectedPharmacy] = useState(null);
+  const [previousPage, setPreviousPage] = useState("Dashboard");
+
+  // LOCATION STATES
+  const [userLocation, setUserLocation] = useState(null);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [locationError, setLocationError] = useState("");
+
+  const [notifications, setNotifications] = useState([
+    {
+      id: 1,
+      title: "Stock Update",
+      message: "Paracetamol 500mg is available at City Care Pharmacy.",
+      time: "10 minutes ago",
+      unread: true,
+    },
+    {
+      id: 2,
+      title: "Medicine Availability",
+      message: "Cetirizine 10mg is running low at Health Plus Pharmacy.",
+      time: "1 hour ago",
+      unread: true,
+    },
+    {
+      id: 3,
+      title: "Welcome to MediFind",
+      message: "Start finding medicines at nearby pharmacies.",
+      time: "Yesterday",
+      unread: false,
+    },
+  ]);
+
+  const cameraInput = useRef(null);
+  const galleryInput = useRef(null);
+
+  // CURRENT LOCATION DETECTION
+  const detectLocation = () => {
+    if (!navigator.geolocation) {
+      setLocationError(
+        "Your browser does not support location detection."
+      );
+      return;
+    }
+
+    setLocationLoading(true);
+    setLocationError("");
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setUserLocation({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        });
+
+        setLocationLoading(false);
+        setLocationError("");
+      },
+      (error) => {
+        setLocationLoading(false);
+
+        if (error.code === error.PERMISSION_DENIED) {
+          setLocationError(
+            "Location permission denied. Please allow location access."
+          );
+        } else if (error.code === error.POSITION_UNAVAILABLE) {
+          setLocationError("Your current location is unavailable.");
+        } else if (error.code === error.TIMEOUT) {
+          setLocationError("Location request timed out. Please try again.");
+        } else {
+          setLocationError("Unable to detect location.");
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      }
+    );
+  };
+
+  // DETECT LOCATION WHEN DASHBOARD LOADS
+  useEffect(() => {
+    detectLocation();
+  }, []);
+
+  // IMAGE PREVIEW CLEANUP
+  useEffect(() => {
+    return () => {
+      if (imagePreview) URL.revokeObjectURL(imagePreview);
+    };
+  }, [imagePreview]);
+
+  // DEMO PHARMACY DATA
+  const pharmacies = [
+    {
+      id: 1,
+      name: "City Care Pharmacy",
+      address: "New Baneshwor, Kathmandu",
+      latitude: 27.6915,
+      longitude: 85.3420,
+      distance: "0.8 km away",
+      updated: "5 minutes ago",
+      updatedMinutes: 5,
+      phone: "+977 9800000001",
+      email: "citycare@example.com",
+      openingHours: "7:00 AM - 9:00 PM",
+      medicines: [
+        { id: 101, name: "Paracetamol 500mg", quantity: 25, price: 25 },
+        { id: 102, name: "Cetirizine 10mg", quantity: 18, price: 15 },
+        { id: 103, name: "Vitamin C 500mg", quantity: 30, price: 20 },
+      ],
+    },
+    {
+      id: 2,
+      name: "Health Plus Pharmacy",
+      address: "Mid Baneshwor, Kathmandu",
+      latitude: 27.6938,
+      longitude: 85.3360,
+      distance: "1.4 km away",
+      updated: "45 minutes ago",
+      updatedMinutes: 45,
+      phone: "+977 9800000002",
+      email: "healthplus@example.com",
+      openingHours: "8:00 AM - 8:00 PM",
+      medicines: [
+        { id: 201, name: "Amoxicillin 500mg", quantity: 15, price: 85 },
+        { id: 202, name: "Paracetamol 500mg", quantity: 12, price: 30 },
+        { id: 203, name: "ORS Sachet", quantity: 2, price: 25 },
+      ],
+    },
+    {
+      id: 3,
+      name: "Care & Cure Pharmacy",
+      address: "Koteshwor, Kathmandu",
+      latitude: 27.6780,
+      longitude: 85.3470,
+      distance: "2.1 km away",
+      updated: "3 hours ago",
+      updatedMinutes: 180,
+      phone: "+977 9800000003",
+      email: "carecure@example.com",
+      openingHours: "7:30 AM - 9:00 PM",
+      medicines: [
+        { id: 301, name: "Vitamin D3", quantity: 20, price: 45 },
+        { id: 302, name: "Cetirizine 10mg", quantity: 3, price: 15 },
+        { id: 303, name: "Ibuprofen 400mg", quantity: 0, price: 30 },
+      ],
+    },
+  ];
+
+  // HAVERSINE DISTANCE CALCULATION
+  const calculateDistance = (lat1, lon1, lat2, lon2) => {
+    const earthRadius = 6371;
+
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos((lat1 * Math.PI) / 180) *
+        Math.cos((lat2 * Math.PI) / 180) *
+        Math.sin(dLon / 2) ** 2;
+
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+    return earthRadius * c;
+  };
+
+  // SORT PHARMACIES BY DISTANCE
+  const pharmaciesWithDistance = pharmacies
+    .map((pharmacy) => {
+      if (!userLocation) {
+        return {
+          ...pharmacy,
+          distanceValue: null,
+        };
+      }
+
+      const distanceValue = calculateDistance(
+        userLocation.latitude,
+        userLocation.longitude,
+        pharmacy.latitude,
+        pharmacy.longitude
+      );
+
+      return {
+        ...pharmacy,
+        distanceValue,
+        distance:
+          distanceValue < 1
+            ? `${Math.round(distanceValue * 1000)} m away`
+            : `${distanceValue.toFixed(1)} km away`,
+      };
+    })
+    .sort((a, b) => {
+      if (a.distanceValue === null || b.distanceValue === null) {
+        return 0;
+      }
+
+      return a.distanceValue - b.distanceValue;
+    });
+
+  const menuItems = [
+    { name: "Dashboard", icon: "⌂" },
+    { name: "Search Medicines", icon: "⌕" },
+    { name: "My Wishlist", icon: "♡" },
+    { name: "Notifications", icon: "♧" },
+    { name: "My Profile", icon: "◉" },
+  ];
+
+  // STOCK FRESHNESS
+  const getFreshness = (minutes) => {
+    if (minutes <= 30) {
+      return { label: "Fresh", className: "fresh" };
+    }
+
+    if (minutes <= 120) {
+      return { label: "May be outdated", className: "warning" };
+    }
+
+    return { label: "Outdated", className: "outdated" };
+  };
+
+  // STOCK STATUS
+  const getStockStatus = (quantity) => {
+    if (quantity === 0) {
+      return { label: "Out of Stock", className: "stock-unavailable" };
+    }
+
+    if (quantity <= 5) {
+      return { label: "Low Stock", className: "stock-low" };
+    }
+
+    return { label: "In Stock", className: "stock-available" };
+  };
+
+  // IMAGE UPLOAD
+  const handleImageChange = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      setSearchMessage("Please select a valid image file.");
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setSearchMessage("Image size must be less than 5 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setSelectedImage(file);
+    setImagePreview(URL.createObjectURL(file));
+    setSearchMessage("Photo selected. Ready for medicine recognition.");
+    event.target.value = "";
+  };
+
+  // TEXT SEARCH
+  const handleTextSearch = (event) => {
+    event?.preventDefault();
+
+    if (!medicine.trim()) {
+      setSearchMessage("Please enter a medicine name.");
+      return;
+    }
+
+    setSearchMessage("");
+    setActivePage("Search Medicines");
+  };
+
+  // PHOTO OCR
+  const handlePhotoSearch = async () => {
+    if (!selectedImage) {
+      setSearchMessage("Please take or upload a medicine photo first.");
+      return;
+    }
+
+    let worker;
+
+    try {
+      setIsProcessing(true);
+      setSearchMessage("Reading medicine name from your photo...");
+
+      worker = await createWorker("eng");
+      const result = await worker.recognize(selectedImage);
+
+      const extractedText = result.data.text
+        .replace(/\s+/g, " ")
+        .trim();
+
+      if (!extractedText) {
+        setSearchMessage(
+          "Could not recognize text. Please try a clearer photo."
+        );
+        return;
+      }
+
+      setMedicine(extractedText);
+      setSearchMessage(
+        "Text extracted successfully! Please check the medicine name and search."
+      );
+    } catch (error) {
+      console.error("OCR Error:", error);
+      setSearchMessage("Unable to read this image. Please try another photo.");
+    } finally {
+      if (worker) await worker.terminate();
+      setIsProcessing(false);
+    }
+  };
+
+  // CLEAR PHOTO
+  const clearPhoto = () => {
+    setSelectedImage(null);
+    setImagePreview("");
+    setSearchMessage("");
+  };
+
+  // WISHLIST
+  const isWishlisted = (medicineItem) =>
+    wishlist.some((item) => item.id === medicineItem.id);
+
+  const toggleWishlist = (medicineItem, pharmacy) => {
+    if (isWishlisted(medicineItem)) {
+      setWishlist((previous) =>
+        previous.filter((item) => item.id !== medicineItem.id)
+      );
+    } else {
+      setWishlist((previous) => [
+        ...previous,
+        {
+          ...medicineItem,
+          pharmacyName: pharmacy.name,
+          pharmacyAddress: pharmacy.address,
+        },
+      ]);
+    }
+  };
+
+  const removeFromWishlist = (id) => {
+    setWishlist((previous) => previous.filter((item) => item.id !== id));
+  };
+
+  // NOTIFICATIONS
+  const markAllRead = () => {
+    setNotifications((previous) =>
+      previous.map((item) => ({ ...item, unread: false }))
+    );
+  };
+
+  const unreadCount = notifications.filter((item) => item.unread).length;
+
+  // SEARCH RESULTS
+  const searchResults = medicine.trim()
+    ? pharmaciesWithDistance
+        .map((pharmacy) => ({
+          ...pharmacy,
+          medicines: pharmacy.medicines.filter((item) =>
+            item.name.toLowerCase().includes(medicine.trim().toLowerCase())
+          ),
+        }))
+        .filter((pharmacy) => pharmacy.medicines.length > 0)
+    : [];
+
+  // OPEN PHARMACY DETAILS
+  const openPharmacyDetails = (pharmacy) => {
+    setPreviousPage(activePage);
+    setSelectedPharmacy(pharmacy);
+    setActivePage("Pharmacy Details");
+  };
+
+  // BACK TO PREVIOUS PAGE
+  const goBackToPreviousPage = () => {
+    setSelectedPharmacy(null);
+    setActivePage(previousPage);
+  };
+
+  // REUSABLE MEDICINE ROW
+  const MedicineRow = ({ item, pharmacy }) => {
+    const status = getStockStatus(item.quantity);
+    const saved = isWishlisted(item);
+
+    return (
+      <div className="medicine-stock-row">
+        <div className="medicine-stock-info">
+          <strong>{item.name}</strong>
+          <small>
+            {item.quantity > 0
+              ? `${item.quantity} units available`
+              : "Currently unavailable"}
+          </small>
+        </div>
+
+        <div className="medicine-stock-right">
+          <strong>Rs. {item.price}</strong>
+          <span className={status.className}>{status.label}</span>
+        </div>
+
+        <button
+          type="button"
+          className={`wishlist-heart ${saved ? "active" : ""}`}
+          onClick={() => toggleWishlist(item, pharmacy)}
+          aria-label={saved ? "Remove from wishlist" : "Add to wishlist"}
+          title={saved ? "Remove from wishlist" : "Add to wishlist"}
+        >
+          {saved ? "♥" : "♡"}
+        </button>
+      </div>
+    );
+  };
+
+  // PHARMACY CARD
+  const PharmacyCard = ({ pharmacy }) => {
+    const freshness = getFreshness(pharmacy.updatedMinutes);
+
+    return (
+      <article className="pharmacy-card">
+        <div className="pharmacy-card-header">
+          <div className="pharmacy-symbol">✚</div>
+
+          <div className="pharmacy-details">
+            <h3>{pharmacy.name}</h3>
+            <p>{pharmacy.address}</p>
+            <small>⌖ {pharmacy.distance}</small>
+          </div>
+
+          <span className={`stock-freshness ${freshness.className}`}>
+            {freshness.label}
+          </span>
+        </div>
+
+        <div className="pharmacy-medicine-list">
+          <div className="medicine-list-heading">
+            <strong>Available Medicines</strong>
+            <small>{pharmacy.medicines.length} medicines</small>
+          </div>
+
+          {pharmacy.medicines.map((item) => (
+            <MedicineRow
+              key={item.id}
+              item={item}
+              pharmacy={pharmacy}
+            />
+          ))}
+        </div>
+
+        <div className="pharmacy-card-footer">
+          <small>Updated {pharmacy.updated}</small>
+
+          <button
+            type="button"
+            onClick={() => openPharmacyDetails(pharmacy)}
+          >
+            View Pharmacy →
+          </button>
+        </div>
+      </article>
+    );
+  };
+
+  // PHARMACY DETAILS PAGE
+  const renderPharmacyDetails = () => {
+    if (!selectedPharmacy) return null;
+
+    const pharmacy = selectedPharmacy;
+    const freshness = getFreshness(pharmacy.updatedMinutes);
+
+    const availableCount = pharmacy.medicines.filter(
+      (item) => item.quantity > 0
+    ).length;
+
+    return (
+      <div className="pharmacy-details-page">
+        <button
+          type="button"
+          className="pharmacy-back-button"
+          onClick={goBackToPreviousPage}
+        >
+          ← Back
+        </button>
+
+        <div className="pharmacy-detail-header">
+          <div className="pharmacy-detail-icon">✚</div>
+
+          <div className="pharmacy-detail-heading">
+            <span className="dashboard-eyebrow">
+              PHARMACY INFORMATION
+            </span>
+            <h1>{pharmacy.name}</h1>
+            <p>⌖ {pharmacy.address}</p>
+            <small>{pharmacy.distance}</small>
+          </div>
+
+          <span className={`stock-freshness ${freshness.className}`}>
+            {freshness.label}
+          </span>
+        </div>
+
+        <div className="pharmacy-detail-stats">
+          <div className="pharmacy-detail-stat">
+            <span>Total Medicines</span>
+            <strong>{pharmacy.medicines.length}</strong>
+          </div>
+
+          <div className="pharmacy-detail-stat">
+            <span>Available Medicines</span>
+            <strong>{availableCount}</strong>
+          </div>
+
+          <div className="pharmacy-detail-stat">
+            <span>Distance</span>
+            <strong>{pharmacy.distance}</strong>
+          </div>
+
+          <div className="pharmacy-detail-stat">
+            <span>Last Updated</span>
+            <strong>{pharmacy.updated}</strong>
+          </div>
+        </div>
+
+        <section className="pharmacy-detail-section">
+          <div className="pharmacy-detail-section-heading">
+            <div>
+              <h2>Medicine Inventory</h2>
+              <p>
+                Check medicine availability and prices at this pharmacy.
+              </p>
+            </div>
+            <span>{pharmacy.medicines.length} items</span>
+          </div>
+
+          <div className="pharmacy-detail-medicine-list">
+            {pharmacy.medicines.map((item) => {
+              const status = getStockStatus(item.quantity);
+              const saved = isWishlisted(item);
+
+              return (
+                <div className="pharmacy-detail-medicine" key={item.id}>
+                  <div className="detail-medicine-icon">✚</div>
+
+                  <div className="detail-medicine-info">
+                    <strong>{item.name}</strong>
+                    <small>
+                      {item.quantity > 0
+                        ? `${item.quantity} units available`
+                        : "Currently unavailable"}
+                    </small>
+                  </div>
+
+                  <div className="detail-medicine-price">
+                    <strong>Rs. {item.price}</strong>
+                    <span className={status.className}>
+                      {status.label}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`wishlist-heart ${saved ? "active" : ""}`}
+                    onClick={() => toggleWishlist(item, pharmacy)}
+                    title={
+                      saved ? "Remove from wishlist" : "Add to wishlist"
+                    }
+                  >
+                    {saved ? "♥" : "♡"}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <div className="pharmacy-detail-notice">
+          <span>ⓘ</span>
+          <p>
+            Stock availability may change. Please confirm with the pharmacy
+            before visiting. Last stock update: {pharmacy.updated}.
+          </p>
+        </div>
+
+        <div className="pharmacy-contact-card">
+          <div>
+            <h3>Pharmacy Information</h3>
+            <p>Contact the pharmacy before making your visit.</p>
+          </div>
+
+          <div className="pharmacy-contact-details">
+            <span>☎ {pharmacy.phone}</span>
+            <span>✉ {pharmacy.email}</span>
+            <span>◷ {pharmacy.openingHours}</span>
+            <span>⌖ {pharmacy.address}</span>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // SEARCH BOX
+  function renderSearchBox() {
+    return (
+      <section className="medicine-search-section">
+        <div className="section-heading">
+          <div>
+            <h2>Find Your Medicine</h2>
+            <p>How would you like to search today?</p>
+          </div>
+          <span className="search-section-icon">⌕</span>
+        </div>
+
+        <form className="text-search-form" onSubmit={handleTextSearch}>
+          <span className="search-input-icon">⌕</span>
+
+          <input
+            type="text"
+            value={medicine}
+            onChange={(e) => setMedicine(e.target.value)}
+            placeholder="Enter medicine name (e.g. Paracetamol)"
+            aria-label="Medicine name"
+          />
+
+          <button type="submit">Search Medicine →</button>
+        </form>
+
+        <div className="search-divider">
+          <span></span>
+          <p>OR SEARCH USING A PHOTO</p>
+          <span></span>
+        </div>
+
+        <div className="photo-search-box">
+          <div className="photo-search-heading">
+            <div className="photo-icon">📷</div>
+            <div>
+              <h3>Not sure how to type the name?</h3>
+              <p>
+                Take a photo of your medicine packet or upload an existing picture.
+              </p>
+            </div>
+          </div>
+
+          <div className="photo-buttons">
+            <button
+              type="button"
+              className="camera-button"
+              onClick={() => cameraInput.current?.click()}
+            >
+              📷 Take a Photo
+            </button>
+
+            <button
+              type="button"
+              className="gallery-button"
+              onClick={() => galleryInput.current?.click()}
+            >
+              ▧ Upload from Gallery
+            </button>
+          </div>
+
+          <input
+            ref={cameraInput}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden-file-input"
+            onChange={handleImageChange}
+          />
+
+          <input
+            ref={galleryInput}
+            type="file"
+            accept="image/*"
+            className="hidden-file-input"
+            onChange={handleImageChange}
+          />
+
+          {imagePreview && (
+            <div className="photo-preview">
+              <img src={imagePreview} alt="Selected medicine" />
+
+              <div className="preview-details">
+                <strong>{selectedImage?.name}</strong>
+                <small>Photo selected successfully</small>
+                <button type="button" onClick={clearPhoto}>
+                  Remove photo
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="remove-photo"
+                onClick={clearPhoto}
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="photo-search-submit"
+            onClick={handlePhotoSearch}
+            disabled={!selectedImage || isProcessing}
+          >
+            {isProcessing
+              ? "Reading Photo..."
+              : "Find Medicine from Photo →"}
+          </button>
+
+          <p className="photo-tip">
+            Keep the medicine name and label clearly visible.
+          </p>
+        </div>
+
+        {searchMessage && (
+          <div className="search-message" role="status">
+            {searchMessage}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  // PAGE CONTENT
+  const renderPage = () => {
+    switch (activePage) {
+      case "Dashboard":
+        return (
+          <>
+            <div className="dashboard-welcome">
+              <div>
+                <span className="dashboard-eyebrow">
+                  CUSTOMER DASHBOARD
+                </span>
+                <h1>
+                  Hello, Welcome to <span>MediFind!</span>
+                </h1>
+                <p>
+                  Find your medicines easily. Search by name or simply take a photo.
+                </p>
+              </div>
+              <div className="welcome-decoration">✚</div>
+            </div>
+
+            {renderSearchBox()}
+
+            <section className="dashboard-stats">
+              <div className="stat-card">
+                <div className="stat-icon mint">⌕</div>
+                <div>
+                  <strong>Easy Search</strong>
+                  <p>Type or use a photo</p>
+                </div>
+              </div>
+
+              <div className="stat-card">
+                <div className="stat-icon teal">⌖</div>
+                <div>
+                  <strong>Nearby Pharmacies</strong>
+                  <p>Find local medicine stores</p>
+                </div>
+              </div>
+
+              <div className="stat-card">
+                <div className="stat-icon soft">✓</div>
+                <div>
+                  <strong>Stock Updates</strong>
+                  <p>Check stock freshness</p>
+                </div>
+              </div>
+            </section>
+
+            <section className="nearby-section">
+              <div className="nearby-heading">
+                <div>
+                  <h2>Nearby Pharmacy Stock</h2>
+                  <p>
+                    {userLocation
+                      ? "Pharmacies sorted by distance from your location."
+                      : "Explore medicines available around you."}
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => setActivePage("Search Medicines")}
+                >
+                  View All →
+                </button>
+              </div>
+
+              {locationLoading && (
+                <p className="location-status-message">
+                  Detecting your current location...
+                </p>
+              )}
+
+              {locationError && (
+                <p className="location-status-message location-error">
+                  {locationError}
+                </p>
+              )}
+
+              <div className="pharmacy-list">
+                {pharmaciesWithDistance.map((pharmacy) => (
+                  <PharmacyCard
+                    key={pharmacy.id}
+                    pharmacy={pharmacy}
+                  />
+                ))}
+              </div>
+
+              <p className="demo-stock-note">
+                Demo pharmacy data for UI preview. Pharmacy locations and
+                stock will be connected to the backend later.
+              </p>
+            </section>
+          </>
+        );
+
+      case "Search Medicines":
+        return (
+          <>
+            <div className="page-heading">
+              <span className="dashboard-eyebrow">
+                MEDICINE DISCOVERY
+              </span>
+              <h1>Search Medicines</h1>
+              <p>Find pharmacies that have your required medicine.</p>
+            </div>
+
+            {renderSearchBox()}
+
+            <section className="nearby-section">
+              <div className="nearby-heading">
+                <div>
+                  <h2>
+                    {medicine.trim()
+                      ? `Results for "${medicine}"`
+                      : "Search Results"}
+                  </h2>
+                  <p>
+                    {medicine.trim()
+                      ? `${searchResults.length} pharmacies found`
+                      : "Enter a medicine name to see matching pharmacies."}
+                  </p>
+                </div>
+              </div>
+
+              {medicine.trim() && searchResults.length > 0 && (
+                <div className="pharmacy-list">
+                  {searchResults.map((pharmacy) => (
+                    <PharmacyCard
+                      key={pharmacy.id}
+                      pharmacy={pharmacy}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {medicine.trim() && searchResults.length === 0 && (
+                <div className="empty-state">
+                  <span>⌕</span>
+                  <h3>No matching medicine found</h3>
+                  <p>Try another medicine name.</p>
+                </div>
+              )}
+            </section>
+          </>
+        );
+
+      case "Pharmacy Details":
+        return renderPharmacyDetails();
+
+      case "My Wishlist":
+        return (
+          <>
+            <div className="page-heading">
+              <span className="dashboard-eyebrow">
+                SAVED MEDICINES
+              </span>
+              <h1>My Wishlist</h1>
+              <p>All your saved medicines in one place.</p>
+            </div>
+
+            {wishlist.length > 0 ? (
+              <div className="wishlist-list">
+                {wishlist.map((item) => (
+                  <div className="wishlist-card" key={item.id}>
+                    <div className="wishlist-medicine-icon">♡</div>
+
+                    <div className="wishlist-medicine-info">
+                      <strong>{item.name}</strong>
+                      <p>{item.pharmacyName}</p>
+                      <small>{item.pharmacyAddress}</small>
+                      <strong className="wishlist-price">
+                        Rs. {item.price}
+                      </strong>
+                      <span className={getStockStatus(item.quantity).className}>
+                        {getStockStatus(item.quantity).label}
+                      </span>
+                    </div>
+
+                    <button
+                      className="remove-wishlist"
+                      onClick={() => removeFromWishlist(item.id)}
+                    >
+                      ♥ Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="empty-state">
+                <span>♡</span>
+                <h3>Your wishlist is empty</h3>
+                <p>
+                  Click the heart icon beside a medicine to save it here.
+                </p>
+                <button onClick={() => setActivePage("Dashboard")}>
+                  Explore Medicines →
+                </button>
+              </div>
+            )}
+          </>
+        );
+
+      case "Notifications":
+        return (
+          <>
+            <div className="page-heading">
+              <span className="dashboard-eyebrow">UPDATES</span>
+              <h1>Notifications</h1>
+              <p>Stay updated about medicine availability.</p>
+            </div>
+
+            <div className="notification-page-heading">
+              <strong>{unreadCount} unread notifications</strong>
+              <button onClick={markAllRead}>
+                Mark all as read
+              </button>
+            </div>
+
+            <div className="notification-list">
+              {notifications.map((item) => (
+                <article
+                  key={item.id}
+                  className={`notification-card ${
+                    item.unread ? "unread" : ""
+                  }`}
+                >
+                  <div className="notification-symbol">♧</div>
+
+                  <div className="notification-content">
+                    <strong>{item.title}</strong>
+                    <p>{item.message}</p>
+                    <small>{item.time}</small>
+                  </div>
+
+                  {item.unread && <span className="unread-dot"></span>}
+                </article>
+              ))}
+            </div>
+          </>
+        );
+
+      case "My Profile":
+        return (
+          <>
+            <div className="page-heading">
+              <span className="dashboard-eyebrow">
+                ACCOUNT SETTINGS
+              </span>
+              <h1>My Profile</h1>
+              <p>View your personal account information.</p>
+            </div>
+
+            <div className="profile-card">
+              <div className="profile-banner">
+                <div className="profile-avatar">D</div>
+                <div>
+                  <h2>Customer</h2>
+                  <p>Patient Account</p>
+                </div>
+              </div>
+
+              <div className="profile-details">
+                <div>
+                  <label>Full Name</label>
+                  <strong>Customer Name</strong>
+                </div>
+                <div>
+                  <label>Email Address</label>
+                  <strong>customer@example.com</strong>
+                </div>
+                <div>
+                  <label>Phone Number</label>
+                  <strong>Not added yet</strong>
+                </div>
+                <div>
+                  <label>Account Type</label>
+                  <strong>Patient / Customer</strong>
+                </div>
+              </div>
+
+              <p className="demo-stock-note">
+                These are placeholder profile details. Actual registered
+                user information will be connected from the backend later.
+              </p>
+            </div>
+          </>
+        );
+
+      case "Help & Support":
+        return (
+          <>
+            <div className="page-heading">
+              <span className="dashboard-eyebrow">
+                WE ARE HERE TO HELP
+              </span>
+              <h1>Help & Support</h1>
+              <p>Need help using MediFind? Find assistance here.</p>
+            </div>
+
+            <div className="support-card">
+              <div className="support-icon">?</div>
+              <h2>How can we help you?</h2>
+              <p>
+                You can search medicines by typing their name or uploading a
+                clear photo of the medicine packet.
+              </p>
+              <p>
+                Please check the pharmacy stock freshness before visiting a
+                pharmacy. Stock availability can change.
+              </p>
+              <button onClick={() => setActivePage("Dashboard")}>
+                Back to Dashboard
+              </button>
+            </div>
+          </>
+        );
+
+      default:
+        return null;
+    }
+  };
+
+  // MAIN DASHBOARD LAYOUT
+  return (
+    <div className="dashboard-layout">
+      <aside className="dashboard-sidebar">
+        <div className="dashboard-brand">
+          <div className="dashboard-logo">M</div>
+          <span>MediFind</span>
+        </div>
+
+        <div className="sidebar-label">MENU</div>
+
+        <nav className="sidebar-navigation">
+          {menuItems.map((item) => (
+            <button
+              key={item.name}
+              className={`sidebar-link ${
+                activePage === item.name ? "selected" : ""
+              }`}
+              onClick={() => {
+                setSelectedPharmacy(null);
+                setActivePage(item.name);
+              }}
+            >
+              <span className="sidebar-icon">{item.icon}</span>
+              {item.name}
+
+              {item.name === "Notifications" && unreadCount > 0 && (
+                <span className="notification-count">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-bottom">
+          <div className="sidebar-help">
+            <span>Need help?</span>
+            <p>We're here to help you find your medicine.</p>
+            <button onClick={() => setActivePage("Help & Support")}>
+              Get Support →
+            </button>
+          </div>
+
+          <button className="logout-button" onClick={onLogout}>
+            <span>↪</span> Logout
+          </button>
+        </div>
+      </aside>
+
+      <main className="dashboard-main">
+        <header className="dashboard-topbar">
+          <div>
+            <p className="topbar-location-label">YOUR LOCATION</p>
+
+            <div className="location-name">
+              <span>⌖</span>
+
+              {locationLoading
+                ? "Detecting location..."
+                : userLocation
+                ? "Current location detected"
+                : "Location not detected"}
+
+              <button
+                type="button"
+                className="location-refresh-button"
+                onClick={detectLocation}
+                title="Refresh location"
+              >
+                ↻
+              </button>
+            </div>
+
+            {locationError && (
+              <small className="location-error">
+                {locationError}
+              </small>
+            )}
+          </div>
+
+          <div className="topbar-actions">
+            <button
+              className="topbar-notification"
+              onClick={() => setActivePage("Notifications")}
+              aria-label="Notifications"
+            >
+              ♧
+              {unreadCount > 0 && <span></span>}
+            </button>
+
+            <div className="customer-avatar">D</div>
+
+            <div className="customer-info">
+              <strong>Customer</strong>
+              <small>Patient Account</small>
+            </div>
+          </div>
+        </header>
+
+        <div className="dashboard-content">
+          {renderPage()}
+
+          <footer className="dashboard-footer">
+            © 2026 MediFind. Making medicine discovery easier in Nepal.
+          </footer>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export default CustomerDashboard;
