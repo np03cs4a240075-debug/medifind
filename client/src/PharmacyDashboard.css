@@ -1053,3 +1053,233 @@
   }
 }
 
+/* PHARMACY PROFILE FORM */
+.pharmacy-profile-form {
+  margin-top: 25px;
+}
+
+.profile-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.profile-form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.profile-form-group label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #253a36;
+}
+
+.profile-form-group input {
+  width: 100%;
+  padding: 13px 14px;
+  border: 1px solid #dce8e3;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #253a36;
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.profile-form-group input:focus {
+  border-color: #168779;
+  box-shadow: 0 0 0 3px rgba(22, 135, 121, 0.1);
+}
+
+.profile-save-btn {
+  margin-top: 22px;
+}
+
+.profile-success-message {
+  color: #24865d;
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 12px;
+}
+
+/* PHARMACY INFORMATION PREVIEW */
+.pharmacy-information-preview {
+  margin-top: 30px;
+  padding: 25px;
+  background: #12443e;
+  color: #ffffff;
+  border-radius: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 25px;
+}
+
+.pharmacy-information-preview h3 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.pharmacy-information-preview p {
+  margin: 0;
+  color: #d5e8e3;
+  font-size: 13px;
+}
+
+.pharmacy-preview-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 220px;
+}
+
+.pharmacy-preview-details span {
+  color: #e7f3ef;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* EXPIRY AND BATCH DETAILS */
+.expiry-input-label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #253a36;
+}
+
+.expiry-input-label input {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #e4ece7;
+  border-radius: 8px;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+.expiry-alert-section {
+  margin-top: 30px;
+}
+
+.expiry-alert-section h3 {
+  color: #123f3a;
+  margin-bottom: 15px;
+}
+
+.expiry-alert-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  padding: 16px;
+  margin-top: 12px;
+  background: #fffaf1;
+  border-left: 4px solid #d99a37;
+  border-radius: 8px;
+}
+
+.expiry-alert-row p {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.expired-label {
+  color: #d64545;
+  font-weight: 600;
+}
+
+.expiring-label {
+  color: #b7791f;
+  font-weight: 600;
+}
+
+.expiry-status {
+  display: inline-block;
+  padding: 6px 9px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.expiry-status.valid {
+  background: #ddf3e9;
+  color: #24865d;
+}
+
+.expiry-status.expiring {
+  background: #fff1d6;
+  color: #b7791f;
+}
+
+.expiry-status.expired {
+  background: #fde2e2;
+  color: #d64545;
+}
+
+/* INVENTORY TABLE */
+.medicine-table {
+  min-width: 1050px;
+}
+
+.medicine-table th,
+.medicine-table td {
+  white-space: nowrap;
+}
+
+/* DASHBOARD STATISTICS */
+.pharmacy-stats {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* RESPONSIVE */
+@media (max-width: 1000px) {
+  .pharmacy-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pharmacy-main {
+    padding: 22px;
+  }
+
+  .pharmacy-information-preview {
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 600px) {
+  .pharmacy-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .profile-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .pharmacy-main {
+    padding: 15px;
+  }
+
+  .pharmacy-content-card {
+    padding: 16px;
+  }
+
+  .pharmacy-section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .pharmacy-information-preview {
+    padding: 18px;
+  }
+
+  .pharmacy-preview-details {
+    min-width: 0;
+  }
+}
+
+
