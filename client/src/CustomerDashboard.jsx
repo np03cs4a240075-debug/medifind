@@ -3,55 +3,179 @@ import { useRef, useState, useEffect } from "react";
 import { createWorker } from "tesseract.js";
 import "./CustomerDashboard.css";
 
+const API_URL = "http://localhost:5000/api";
+
 function CustomerDashboard({ onLogout }) {
   const [medicine, setMedicine] = useState("");
   const [activePage, setActivePage] = useState("Dashboard");
+
   const [selectedImage, setSelectedImage] = useState(null);
   const [imagePreview, setImagePreview] = useState("");
   const [searchMessage, setSearchMessage] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
+
   const [wishlist, setWishlist] = useState([]);
   const [selectedPharmacy, setSelectedPharmacy] = useState(null);
   const [previousPage, setPreviousPage] = useState("Dashboard");
 
-  // LOCATION STATES
+  // LOCATION
   const [userLocation, setUserLocation] = useState(null);
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationError, setLocationError] = useState("");
 
+  // BACKEND DATA
+  const [pharmacies, setPharmacies] = useState([]);
+  const [searchResults, setSearchResults] = useState([]);
+  const [loadingMedicines, setLoadingMedicines] = useState(false);
+  const [apiError, setApiError] = useState("");
+
+  // NOTIFICATIONS
   const [notifications, setNotifications] = useState([
     {
       id: 1,
-      title: "Stock Update",
-      message: "Paracetamol 500mg is available at City Care Pharmacy.",
-      time: "10 minutes ago",
-      unread: true,
-    },
-    {
-      id: 2,
-      title: "Medicine Availability",
-      message: "Cetirizine 10mg is running low at Health Plus Pharmacy.",
-      time: "1 hour ago",
-      unread: true,
-    },
-    {
-      id: 3,
       title: "Welcome to MediFind",
       message: "Start finding medicines at nearby pharmacies.",
-      time: "Yesterday",
-      unread: false,
+      time: "Today",
+      unread: true,
     },
   ]);
 
   const cameraInput = useRef(null);
   const galleryInput = useRef(null);
 
-  // CURRENT LOCATION DETECTION
+  // FETCH MEDICINES FROM BACKEND
+  const fetchNearbyMedicines = async (latitude, longitude, search = "") => {
+    try {
+      setLoadingMedicines(true);
+      setApiError("");
+
+      const params = new URLSearchParams({
+        latitude: String(latitude),
+        longitude: String(longitude),
+        radius: "5",
+      });
+
+      if (search.trim()) {
+        params.append("search", search.trim());
+      }
+
+      const response = await fetch(
+        `${API_URL}/medicines/nearby?${params.toString()}`
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Unable to fetch medicines.");
+      }
+
+      // GROUP MEDICINES BY PHARMACY
+      const groupedPharmacies = {};
+
+      (data.medicines || []).forEach((item) => {
+        if (!item.pharmacy) return;
+
+        const pharmacyId = item.pharmacy._id;
+
+        if (!groupedPharmacies[pharmacyId]) {
+          groupedPharmacies[pharmacyId] = {
+            id: pharmacyId,
+            name: item.pharmacy.pharmacyName || "Unknown Pharmacy",
+            address: item.pharmacy.address || "Address not available",
+            phone: item.pharmacy.phone || "Not available",
+            email: item.pharmacy.email || "Not available",
+            latitude: item.pharmacy.location?.latitude,
+            longitude: item.pharmacy.location?.longitude,
+            distanceValue: Number(item.distance || 0),
+            medicines: [],
+            updatedAt: item.updatedAt,
+          };
+        }
+
+        groupedPharmacies[pharmacyId].medicines.push({
+          id: item._id,
+          name: item.medicineName,
+          genericName: item.genericName || "",
+          category: item.category || "",
+          manufacturer: item.manufacturer || "",
+          description: item.description || "",
+          quantity: Number(item.quantity || 0),
+          price: Number(item.price || 0),
+          expiryDate: item.expiryDate,
+        });
+
+        // Use the most recent medicine update for the pharmacy.
+        if (
+          item.updatedAt &&
+          (!groupedPharmacies[pharmacyId].updatedAt ||
+            new Date(item.updatedAt) >
+              new Date(groupedPharmacies[pharmacyId].updatedAt))
+        ) {
+          groupedPharmacies[pharmacyId].updatedAt = item.updatedAt;
+        }
+      });
+
+      const formattedPharmacies = Object.values(groupedPharmacies)
+        .map((pharmacy) => {
+          const minutes = pharmacy.updatedAt
+            ? Math.max(
+                0,
+                Math.floor(
+                  (Date.now() - new Date(pharmacy.updatedAt).getTime()) /
+                    60000
+                )
+              )
+            : null;
+
+          return {
+            ...pharmacy,
+            updatedMinutes: minutes,
+            updated:
+              minutes === null
+                ? "Update time unavailable"
+                : minutes < 1
+                ? "Just now"
+                : minutes < 60
+                ? `${minutes} minutes ago`
+                : minutes < 1440
+                ? `${Math.floor(minutes / 60)} hours ago`
+                : `${Math.floor(minutes / 1440)} days ago`,
+            distance:
+              pharmacy.distanceValue < 1
+                ? `${Math.round(pharmacy.distanceValue * 1000)} m away`
+                : `${pharmacy.distanceValue.toFixed(2)} km away`,
+            openingHours: "Please contact pharmacy",
+          };
+        })
+        .sort((a, b) => a.distanceValue - b.distanceValue);
+
+      setPharmacies(formattedPharmacies);
+      setSearchResults(formattedPharmacies);
+
+      if (formattedPharmacies.length === 0) {
+        setApiError(
+          search
+            ? `No available medicine matching "${search}" was found within 5 km.`
+            : "No pharmacies with available medicines were found within 5 km."
+        );
+      }
+
+      return formattedPharmacies;
+    } catch (error) {
+      console.error("Medicine API Error:", error);
+      setApiError(error.message || "Unable to connect to the server.");
+      setPharmacies([]);
+      setSearchResults([]);
+      return [];
+    } finally {
+      setLoadingMedicines(false);
+    }
+  };
+
+  // DETECT CURRENT LOCATION
   const detectLocation = () => {
     if (!navigator.geolocation) {
-      setLocationError(
-        "Your browser does not support location detection."
-      );
+      setLocationError("Your browser does not support location detection.");
       return;
     }
 
@@ -59,14 +183,19 @@ function CustomerDashboard({ onLogout }) {
     setLocationError("");
 
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setUserLocation({
+      async (position) => {
+        const location = {
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
-        });
+        };
 
+        setUserLocation(location);
         setLocationLoading(false);
-        setLocationError("");
+
+        await fetchNearbyMedicines(
+          location.latitude,
+          location.longitude
+        );
       },
       (error) => {
         setLocationLoading(false);
@@ -94,125 +223,20 @@ function CustomerDashboard({ onLogout }) {
   // DETECT LOCATION WHEN DASHBOARD LOADS
   useEffect(() => {
     detectLocation();
+    // Initial location detection only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // IMAGE PREVIEW CLEANUP
   useEffect(() => {
     return () => {
-      if (imagePreview) URL.revokeObjectURL(imagePreview);
+      if (imagePreview) {
+        URL.revokeObjectURL(imagePreview);
+      }
     };
   }, [imagePreview]);
 
-  // DEMO PHARMACY DATA
-  const pharmacies = [
-    {
-      id: 1,
-      name: "City Care Pharmacy",
-      address: "New Baneshwor, Kathmandu",
-      latitude: 27.6915,
-      longitude: 85.3420,
-      distance: "0.8 km away",
-      updated: "5 minutes ago",
-      updatedMinutes: 5,
-      phone: "+977 9800000001",
-      email: "citycare@example.com",
-      openingHours: "7:00 AM - 9:00 PM",
-      medicines: [
-        { id: 101, name: "Paracetamol 500mg", quantity: 25, price: 25 },
-        { id: 102, name: "Cetirizine 10mg", quantity: 18, price: 15 },
-        { id: 103, name: "Vitamin C 500mg", quantity: 30, price: 20 },
-      ],
-    },
-    {
-      id: 2,
-      name: "Health Plus Pharmacy",
-      address: "Mid Baneshwor, Kathmandu",
-      latitude: 27.6938,
-      longitude: 85.3360,
-      distance: "1.4 km away",
-      updated: "45 minutes ago",
-      updatedMinutes: 45,
-      phone: "+977 9800000002",
-      email: "healthplus@example.com",
-      openingHours: "8:00 AM - 8:00 PM",
-      medicines: [
-        { id: 201, name: "Amoxicillin 500mg", quantity: 15, price: 85 },
-        { id: 202, name: "Paracetamol 500mg", quantity: 12, price: 30 },
-        { id: 203, name: "ORS Sachet", quantity: 2, price: 25 },
-      ],
-    },
-    {
-      id: 3,
-      name: "Care & Cure Pharmacy",
-      address: "Koteshwor, Kathmandu",
-      latitude: 27.6780,
-      longitude: 85.3470,
-      distance: "2.1 km away",
-      updated: "3 hours ago",
-      updatedMinutes: 180,
-      phone: "+977 9800000003",
-      email: "carecure@example.com",
-      openingHours: "7:30 AM - 9:00 PM",
-      medicines: [
-        { id: 301, name: "Vitamin D3", quantity: 20, price: 45 },
-        { id: 302, name: "Cetirizine 10mg", quantity: 3, price: 15 },
-        { id: 303, name: "Ibuprofen 400mg", quantity: 0, price: 30 },
-      ],
-    },
-  ];
-
-  // HAVERSINE DISTANCE CALCULATION
-  const calculateDistance = (lat1, lon1, lat2, lon2) => {
-    const earthRadius = 6371;
-
-    const dLat = ((lat2 - lat1) * Math.PI) / 180;
-    const dLon = ((lon2 - lon1) * Math.PI) / 180;
-
-    const a =
-      Math.sin(dLat / 2) ** 2 +
-      Math.cos((lat1 * Math.PI) / 180) *
-        Math.cos((lat2 * Math.PI) / 180) *
-        Math.sin(dLon / 2) ** 2;
-
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-    return earthRadius * c;
-  };
-
-  // SORT PHARMACIES BY DISTANCE
-  const pharmaciesWithDistance = pharmacies
-    .map((pharmacy) => {
-      if (!userLocation) {
-        return {
-          ...pharmacy,
-          distanceValue: null,
-        };
-      }
-
-      const distanceValue = calculateDistance(
-        userLocation.latitude,
-        userLocation.longitude,
-        pharmacy.latitude,
-        pharmacy.longitude
-      );
-
-      return {
-        ...pharmacy,
-        distanceValue,
-        distance:
-          distanceValue < 1
-            ? `${Math.round(distanceValue * 1000)} m away`
-            : `${distanceValue.toFixed(1)} km away`,
-      };
-    })
-    .sort((a, b) => {
-      if (a.distanceValue === null || b.distanceValue === null) {
-        return 0;
-      }
-
-      return a.distanceValue - b.distanceValue;
-    });
-
+  // MENU
   const menuItems = [
     { name: "Dashboard", icon: "⌂" },
     { name: "Search Medicines", icon: "⌕" },
@@ -223,6 +247,10 @@ function CustomerDashboard({ onLogout }) {
 
   // STOCK FRESHNESS
   const getFreshness = (minutes) => {
+    if (minutes === null || minutes === undefined) {
+      return { label: "Update unavailable", className: "warning" };
+    }
+
     if (minutes <= 30) {
       return { label: "Fresh", className: "fresh" };
     }
@@ -271,7 +299,7 @@ function CustomerDashboard({ onLogout }) {
   };
 
   // TEXT SEARCH
-  const handleTextSearch = (event) => {
+  const handleTextSearch = async (event) => {
     event?.preventDefault();
 
     if (!medicine.trim()) {
@@ -279,8 +307,21 @@ function CustomerDashboard({ onLogout }) {
       return;
     }
 
+    if (!userLocation) {
+      setSearchMessage(
+        "Please detect your current location before searching."
+      );
+      return;
+    }
+
     setSearchMessage("");
     setActivePage("Search Medicines");
+
+    await fetchNearbyMedicines(
+      userLocation.latitude,
+      userLocation.longitude,
+      medicine.trim()
+    );
   };
 
   // PHOTO OCR
@@ -312,7 +353,7 @@ function CustomerDashboard({ onLogout }) {
 
       setMedicine(extractedText);
       setSearchMessage(
-        "Text extracted successfully! Please check the medicine name and search."
+        "Text extracted successfully! Please check the medicine name and click Search Medicine."
       );
     } catch (error) {
       console.error("OCR Error:", error);
@@ -364,18 +405,6 @@ function CustomerDashboard({ onLogout }) {
 
   const unreadCount = notifications.filter((item) => item.unread).length;
 
-  // SEARCH RESULTS
-  const searchResults = medicine.trim()
-    ? pharmaciesWithDistance
-        .map((pharmacy) => ({
-          ...pharmacy,
-          medicines: pharmacy.medicines.filter((item) =>
-            item.name.toLowerCase().includes(medicine.trim().toLowerCase())
-          ),
-        }))
-        .filter((pharmacy) => pharmacy.medicines.length > 0)
-    : [];
-
   // OPEN PHARMACY DETAILS
   const openPharmacyDetails = (pharmacy) => {
     setPreviousPage(activePage);
@@ -383,13 +412,12 @@ function CustomerDashboard({ onLogout }) {
     setActivePage("Pharmacy Details");
   };
 
-  // BACK TO PREVIOUS PAGE
   const goBackToPreviousPage = () => {
     setSelectedPharmacy(null);
     setActivePage(previousPage);
   };
 
-  // REUSABLE MEDICINE ROW
+  // MEDICINE ROW
   const MedicineRow = ({ item, pharmacy }) => {
     const status = getStockStatus(item.quantity);
     const saved = isWishlisted(item);
@@ -477,6 +505,7 @@ function CustomerDashboard({ onLogout }) {
     if (!selectedPharmacy) return null;
 
     const pharmacy = selectedPharmacy;
+
     const freshness = getFreshness(pharmacy.updatedMinutes);
 
     const availableCount = pharmacy.medicines.filter(
@@ -559,6 +588,9 @@ function CustomerDashboard({ onLogout }) {
                         ? `${item.quantity} units available`
                         : "Currently unavailable"}
                     </small>
+                    {item.genericName && (
+                      <small>Generic: {item.genericName}</small>
+                    )}
                   </div>
 
                   <div className="detail-medicine-price">
@@ -632,7 +664,9 @@ function CustomerDashboard({ onLogout }) {
             aria-label="Medicine name"
           />
 
-          <button type="submit">Search Medicine →</button>
+          <button type="submit" disabled={loadingMedicines}>
+            {loadingMedicines ? "Searching..." : "Search Medicine →"}
+          </button>
         </form>
 
         <div className="search-divider">
@@ -734,6 +768,18 @@ function CustomerDashboard({ onLogout }) {
     );
   }
 
+  // EMPTY STATE
+  const renderEmptyState = (title, message) => (
+    <div className="empty-state">
+      <span>⌕</span>
+      <h3>{title}</h3>
+      <p>{message}</p>
+      <button type="button" onClick={detectLocation}>
+        Refresh Location →
+      </button>
+    </div>
+  );
+
   // PAGE CONTENT
   const renderPage = () => {
     switch (activePage) {
@@ -789,12 +835,13 @@ function CustomerDashboard({ onLogout }) {
                   <h2>Nearby Pharmacy Stock</h2>
                   <p>
                     {userLocation
-                      ? "Pharmacies sorted by distance from your location."
-                      : "Explore medicines available around you."}
+                      ? "Real pharmacy stock sorted by distance from your location."
+                      : "Detect your location to find nearby pharmacies."}
                   </p>
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => setActivePage("Search Medicines")}
                 >
                   View All →
@@ -813,19 +860,31 @@ function CustomerDashboard({ onLogout }) {
                 </p>
               )}
 
+              {loadingMedicines && (
+                <p className="location-status-message">
+                  Loading nearby pharmacy stock...
+                </p>
+              )}
+
+              {apiError && (
+                <p className="location-status-message">
+                  {apiError}
+                </p>
+              )}
+
               <div className="pharmacy-list">
-                {pharmaciesWithDistance.map((pharmacy) => (
-                  <PharmacyCard
-                    key={pharmacy.id}
-                    pharmacy={pharmacy}
-                  />
+                {pharmacies.map((pharmacy) => (
+                  <PharmacyCard key={pharmacy.id} pharmacy={pharmacy} />
                 ))}
               </div>
 
-              <p className="demo-stock-note">
-                Demo pharmacy data for UI preview. Pharmacy locations and
-                stock will be connected to the backend later.
-              </p>
+              {!loadingMedicines &&
+                pharmacies.length === 0 &&
+                !locationLoading &&
+                renderEmptyState(
+                  "No nearby pharmacies found",
+                  "Try refreshing your location or check again later."
+                )}
             </section>
           </>
         );
@@ -849,34 +908,38 @@ function CustomerDashboard({ onLogout }) {
                   <h2>
                     {medicine.trim()
                       ? `Results for "${medicine}"`
-                      : "Search Results"}
+                      : "Nearby Medicines"}
                   </h2>
                   <p>
-                    {medicine.trim()
-                      ? `${searchResults.length} pharmacies found`
-                      : "Enter a medicine name to see matching pharmacies."}
+                    {searchResults.length} pharmacies found
                   </p>
                 </div>
               </div>
 
-              {medicine.trim() && searchResults.length > 0 && (
-                <div className="pharmacy-list">
-                  {searchResults.map((pharmacy) => (
-                    <PharmacyCard
-                      key={pharmacy.id}
-                      pharmacy={pharmacy}
-                    />
-                  ))}
-                </div>
+              {loadingMedicines && (
+                <p className="location-status-message">
+                  Searching medicines...
+                </p>
               )}
 
-              {medicine.trim() && searchResults.length === 0 && (
-                <div className="empty-state">
-                  <span>⌕</span>
-                  <h3>No matching medicine found</h3>
-                  <p>Try another medicine name.</p>
-                </div>
+              {apiError && (
+                <p className="location-status-message">
+                  {apiError}
+                </p>
               )}
+
+              <div className="pharmacy-list">
+                {searchResults.map((pharmacy) => (
+                  <PharmacyCard key={pharmacy.id} pharmacy={pharmacy} />
+                ))}
+              </div>
+
+              {!loadingMedicines &&
+                searchResults.length === 0 &&
+                renderEmptyState(
+                  "No matching medicine found",
+                  "Try another medicine name or refresh your location."
+                )}
             </section>
           </>
         );
@@ -1016,8 +1079,8 @@ function CustomerDashboard({ onLogout }) {
               </div>
 
               <p className="demo-stock-note">
-                These are placeholder profile details. Actual registered
-                user information will be connected from the backend later.
+                Actual registered user information will be connected from the
+                backend in a future update.
               </p>
             </div>
           </>
@@ -1057,7 +1120,7 @@ function CustomerDashboard({ onLogout }) {
     }
   };
 
-  // MAIN DASHBOARD LAYOUT
+  // MAIN LAYOUT
   return (
     <div className="dashboard-layout">
       <aside className="dashboard-sidebar">
@@ -1126,10 +1189,22 @@ function CustomerDashboard({ onLogout }) {
                 className="location-refresh-button"
                 onClick={detectLocation}
                 title="Refresh location"
+                disabled={locationLoading}
               >
                 ↻
               </button>
             </div>
+
+            {userLocation && (
+              <div className="location-coordinate">
+                <span>
+                  Lat: {userLocation.latitude.toFixed(5)}
+                </span>
+                <span>
+                  Long: {userLocation.longitude.toFixed(5)}
+                </span>
+              </div>
+            )}
 
             {locationError && (
               <small className="location-error">
