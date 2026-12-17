@@ -1,8 +1,10 @@
 
 import { useState } from "react";
 import "./App.css";
+
 import CustomerDashboard from "./CustomerDashboard";
 import PharmacyDashboard from "./PharmacyDashboard";
+import AdminDashboard from "./AdminDashboard";
 
 function App() {
   const [role, setRole] = useState("customer");
@@ -10,9 +12,11 @@ function App() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [isCustomerDashboard, setIsCustomerDashboard] = useState(false);
   const [isPharmacyDashboard, setIsPharmacyDashboard] = useState(false);
+  const [isAdminDashboard, setIsAdminDashboard] = useState(false);
 
   const isAdmin = role === "admin";
   const isRegister = mode === "register";
@@ -40,17 +44,34 @@ function App() {
     setShowConfirmPassword(false);
   };
 
-  const handleSubmit = (e) => {
+  // LOGIN AND REGISTRATION
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
 
+    if (isSubmitting) return;
+
     const form = e.currentTarget;
+
+    const fullName = form.elements.fullName?.value.trim();
+    const pharmacyName = form.elements.pharmacyName?.value.trim();
+    const ownerName = form.elements.ownerName?.value.trim();
+    const phone = form.elements.phone?.value.trim();
+    const address = form.elements.address?.value.trim();
+    const email = form.elements.email.value.trim();
     const password = form.elements.password.value;
+    const confirmPassword = form.elements.confirmPassword?.value;
 
+    // Admin authentication is not configured yet
+    if (role === "admin") {
+      setError(
+        "Admin login is not configured yet. Please use Customer or Pharmacy login."
+      );
+      return;
+    }
+
+    // Registration validation
     if (isRegister) {
-      const confirmPassword =
-        form.elements.confirmPassword.value;
-
       if (password !== confirmPassword) {
         setError("Passwords do not match. Please try again.");
         return;
@@ -62,34 +83,139 @@ function App() {
       }
     }
 
-    // Customer dashboard demo navigation
-    if (role === "customer" && mode === "login") {
-      setIsCustomerDashboard(true);
-      return;
+    const backendRole =
+      role === "customer" ? "patient" : "pharmacy";
+
+    let payload;
+
+    if (isRegister) {
+      if (role === "customer") {
+        payload = {
+          role: backendRole,
+          fullName,
+          email,
+          password,
+          phone,
+        };
+      } else {
+        payload = {
+          role: backendRole,
+          pharmacyName,
+          ownerName,
+          email,
+          password,
+          phone,
+          address,
+        };
+      }
+    } else {
+      payload = {
+        role: backendRole,
+        email,
+        password,
+      };
     }
 
-    // Pharmacy dashboard demo navigation
-    if (role === "pharmacy" && mode === "login") {
-      setIsPharmacyDashboard(true);
-      return;
-    }
+    setIsSubmitting(true);
 
-    // Admin and registration demo
-    alert(
-      `${roleDetails[role].title} ${mode} UI is ready. Backend connection will be added later.`
-    );
+    try {
+      const endpoint = isRegister ? "register" : "login";
+
+      const response = await fetch(
+        `http://localhost:5000/api/auth/${endpoint}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || "Something went wrong."
+        );
+      }
+
+      // REGISTRATION SUCCESS
+      if (isRegister) {
+        setError("");
+        alert(
+          data.message ||
+            "Registration successful. Please login."
+        );
+
+        setMode("login");
+        form.reset();
+        setShowPassword(false);
+        setShowConfirmPassword(false);
+        return;
+      }
+
+      // LOGIN RESPONSE VALIDATION
+      if (!data.token || !data.user) {
+        throw new Error("Login response is incomplete.");
+      }
+
+      // Verify actual backend role
+      const actualRole = data.user.role;
+
+      if (
+        (role === "customer" && actualRole !== "patient") ||
+        (role === "pharmacy" && actualRole !== "pharmacy")
+      ) {
+        throw new Error(
+          "Your account type does not match the selected role."
+        );
+      }
+
+      // Store token only after successful login
+      localStorage.setItem("medifindToken", data.token);
+      localStorage.setItem(
+        "medifindUser",
+        JSON.stringify(data.user)
+      );
+
+      // OPEN CORRECT DASHBOARD
+      if (actualRole === "patient") {
+        setIsCustomerDashboard(true);
+      } else if (actualRole === "pharmacy") {
+        setIsPharmacyDashboard(true);
+      }
+    } catch (err) {
+      setError(
+        err.message ||
+          "Unable to connect to the server. Please try again."
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // LOGOUT
+  const handleLogout = (dashboard) => {
+    localStorage.removeItem("medifindToken");
+    localStorage.removeItem("medifindUser");
+
+    setIsCustomerDashboard(false);
+    setIsPharmacyDashboard(false);
+    setIsAdminDashboard(false);
+
+    setRole(dashboard);
+    setMode("login");
+    setError("");
+    setShowPassword(false);
+    setShowConfirmPassword(false);
   };
 
   // CUSTOMER DASHBOARD
   if (isCustomerDashboard) {
     return (
       <CustomerDashboard
-        onLogout={() => {
-          setIsCustomerDashboard(false);
-          setRole("customer");
-          setMode("login");
-          setError("");
-        }}
+        onLogout={() => handleLogout("customer")}
       />
     );
   }
@@ -98,12 +224,16 @@ function App() {
   if (isPharmacyDashboard) {
     return (
       <PharmacyDashboard
-        onLogout={() => {
-          setIsPharmacyDashboard(false);
-          setRole("pharmacy");
-          setMode("login");
-          setError("");
-        }}
+        onLogout={() => handleLogout("pharmacy")}
+      />
+    );
+  }
+
+  // ADMIN DASHBOARD
+  if (isAdminDashboard) {
+    return (
+      <AdminDashboard
+        onLogout={() => handleLogout("admin")}
       />
     );
   }
@@ -186,7 +316,9 @@ function App() {
               <span className="form-label">GET STARTED</span>
 
               <h2>
-                {isRegister ? "Create your account" : "Welcome back"}
+                {isRegister
+                  ? "Create your account"
+                  : "Welcome back"}
               </h2>
 
               <p>
@@ -217,9 +349,15 @@ function App() {
                 value={role}
                 onChange={handleRoleChange}
               >
-                <option value="customer">Customer / Patient</option>
-                <option value="pharmacy">Pharmacy User</option>
-                <option value="admin">Administrator</option>
+                <option value="customer">
+                  Customer / Patient
+                </option>
+                <option value="pharmacy">
+                  Pharmacy User
+                </option>
+                <option value="admin">
+                  Administrator
+                </option>
               </select>
 
               <p className="role-helper">
@@ -295,7 +433,9 @@ function App() {
               {isRegister && role === "pharmacy" && (
                 <>
                   <div className="field-group">
-                    <label htmlFor="pharmacyName">Pharmacy Name</label>
+                    <label htmlFor="pharmacyName">
+                      Pharmacy Name
+                    </label>
                     <input
                       id="pharmacyName"
                       name="pharmacyName"
@@ -330,7 +470,9 @@ function App() {
                   </div>
 
                   <div className="field-group">
-                    <label htmlFor="address">Pharmacy Address</label>
+                    <label htmlFor="address">
+                      Pharmacy Address
+                    </label>
                     <input
                       id="address"
                       name="address"
@@ -371,7 +513,9 @@ function App() {
                   <button
                     type="button"
                     className="show-password"
-                    onClick={() => setShowPassword(!showPassword)}
+                    onClick={() =>
+                      setShowPassword(!showPassword)
+                    }
                   >
                     {showPassword ? "Hide" : "Show"}
                   </button>
@@ -389,7 +533,9 @@ function App() {
                     <input
                       id="confirmPassword"
                       name="confirmPassword"
-                      type={showConfirmPassword ? "text" : "password"}
+                      type={
+                        showConfirmPassword ? "text" : "password"
+                      }
                       placeholder="Re-enter your password"
                       minLength="8"
                       required
@@ -399,7 +545,9 @@ function App() {
                       type="button"
                       className="show-password"
                       onClick={() =>
-                        setShowConfirmPassword(!showConfirmPassword)
+                        setShowConfirmPassword(
+                          !showConfirmPassword
+                        )
                       }
                     >
                       {showConfirmPassword ? "Hide" : "Show"}
@@ -432,22 +580,28 @@ function App() {
 
               {/* ERROR MESSAGE */}
               {error && (
-                <div className="error-message">
+                <div className="error-message" role="alert">
                   {error}
                 </div>
               )}
 
               {/* SUBMIT BUTTON */}
-              <button type="submit" className="submit-btn">
-                {isRegister
-                  ? role === "pharmacy"
-                    ? "Register Pharmacy"
-                    : "Create Account"
-                  : isAdmin
-                    ? "Login as Admin"
-                    : role === "pharmacy"
-                      ? "Login as Pharmacy"
-                      : "Login to MediFind"}
+              <button
+                type="submit"
+                className="submit-btn"
+                disabled={isSubmitting}
+              >
+                {isSubmitting
+                  ? "Please wait..."
+                  : isRegister
+                    ? role === "pharmacy"
+                      ? "Register Pharmacy"
+                      : "Create Account"
+                    : isAdmin
+                      ? "Login as Admin"
+                      : role === "pharmacy"
+                        ? "Login as Pharmacy"
+                        : "Login to MediFind"}
 
                 <span>→</span>
               </button>
@@ -473,6 +627,8 @@ function App() {
                   onClick={() => {
                     setMode(isRegister ? "login" : "register");
                     setError("");
+                    setShowPassword(false);
+                    setShowConfirmPassword(false);
                   }}
                 >
                   {isRegister ? "Login" : "Sign Up"}
