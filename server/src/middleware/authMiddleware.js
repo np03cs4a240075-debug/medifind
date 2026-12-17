@@ -1,33 +1,49 @@
-
 import jwt from "jsonwebtoken";
+import User from "../models/User.js";
+import Pharmacy from "../models/Pharmacy.js";
 
-export const protect = (req, res, next) => {
+export const protect = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
 
-    // Check whether token exists
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       return res.status(401).json({
-        message: "Access denied. No token provided.",
+        message: "Not authorized. Token missing.",
       });
     }
 
-    // Extract token
     const token = authHeader.split(" ")[1];
 
-    // Verify JWT token
     const decoded = jwt.verify(
       token,
       process.env.JWT_SECRET
     );
 
-    // Store user information in request
-    req.user = decoded;
+    let account;
+
+    if (decoded.accountType === "pharmacy") {
+      account = await Pharmacy.findById(decoded.id).select(
+        "-password"
+      );
+    } else {
+      account = await User.findById(decoded.id).select(
+        "-password"
+      );
+    }
+
+    if (!account) {
+      return res.status(401).json({
+        message: "Account not found.",
+      });
+    }
+
+    req.user = account;
+    req.userRole = decoded.role;
 
     next();
   } catch (error) {
     return res.status(401).json({
-      message: "Invalid or expired token",
+      message: "Invalid or expired token.",
     });
   }
 };
