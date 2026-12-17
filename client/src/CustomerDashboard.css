@@ -2265,4 +2265,37 @@
 .location-status-message.location-error {
   color: #D65A5A;
 }
+/* REAL BACKEND MEDICINE SEARCH */
+
+.nearby-loading {
+  text-align: center;
+  padding: 25px;
+  color: #16877B;
+  font-size: 12px;
+}
+
+.nearby-error {
+  background: #FDE8E8;
+  color: #C04444;
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 12px;
+  margin: 12px 0;
+}
+
+.nearby-empty {
+  background: white;
+  border: 1px solid #E4ECE7;
+  border-radius: 10px;
+  padding: 30px 15px;
+  text-align: center;
+  color: #71817C;
+  font-size: 12px;
+}
+
+.backend-stock-note {
+  color: #24865D;
+  font-size: 10px;
+  margin-top: 12px;
+}
 

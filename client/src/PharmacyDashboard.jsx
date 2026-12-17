@@ -9,7 +9,8 @@ const initialMedicines = [
     category: "Pain Relief",
     quantity: 120,
     price: 15,
-    status: "In Stock",
+    batchNumber: "BATCH-PAR-001",
+    expiryDate: "2027-08-31",
   },
   {
     id: 2,
@@ -17,7 +18,8 @@ const initialMedicines = [
     category: "Allergy",
     quantity: 8,
     price: 10,
-    status: "Low Stock",
+    batchNumber: "BATCH-CET-002",
+    expiryDate: "2027-03-15",
   },
   {
     id: 3,
@@ -25,7 +27,8 @@ const initialMedicines = [
     category: "Supplement",
     quantity: 65,
     price: 25,
-    status: "In Stock",
+    batchNumber: "BATCH-VIT-003",
+    expiryDate: "2026-12-25",
   },
   {
     id: 4,
@@ -33,34 +36,80 @@ const initialMedicines = [
     category: "Antibiotic",
     quantity: 0,
     price: 30,
-    status: "Out of Stock",
+    batchNumber: "BATCH-AMO-004",
+    expiryDate: "2026-10-10",
   },
 ];
+
+const initialProfile = {
+  pharmacyName: "",
+  contactNumber: "",
+  email: "",
+  openingTime: "07:30",
+  closingTime: "21:00",
+  location: "",
+};
 
 function PharmacyDashboard({ onLogout }) {
   const [activePage, setActivePage] = useState("Dashboard");
   const [medicines, setMedicines] = useState(initialMedicines);
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState("");
-
-  // Update Stock and Price Modal
   const [selectedMedicine, setSelectedMedicine] = useState(null);
+
+  const [pharmacyProfile, setPharmacyProfile] = useState(initialProfile);
+  const [profileSaved, setProfileSaved] = useState(false);
 
   const [stockForm, setStockForm] = useState({
     quantity: "",
     price: "",
     reason: "Stock Added",
+    batchNumber: "",
+    expiryDate: "",
   });
 
-  // Add Medicine Form
   const [newMedicine, setNewMedicine] = useState({
     name: "",
     category: "",
     quantity: "",
     price: "",
+    batchNumber: "",
+    expiryDate: "",
   });
 
-  // Dashboard Statistics
+  // Medicine stock status
+  const getStatus = (quantity) => {
+    if (quantity === 0) return "Out of Stock";
+    if (quantity <= 10) return "Low Stock";
+    return "In Stock";
+  };
+
+  // Calculate remaining days before expiry
+  const getDaysUntilExpiry = (expiryDate) => {
+    if (!expiryDate) return null;
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const expiry = new Date(`${expiryDate}T00:00:00`);
+
+    return Math.ceil(
+      (expiry - today) / (1000 * 60 * 60 * 24)
+    );
+  };
+
+  // Medicine expiry status
+  const getExpiryStatus = (expiryDate) => {
+    const days = getDaysUntilExpiry(expiryDate);
+
+    if (days === null) return "No expiry date";
+    if (days < 0) return "Expired";
+    if (days <= 30) return "Expiring Soon";
+
+    return "Valid";
+  };
+
+  // Dashboard calculations
   const totalStock = medicines.reduce(
     (total, medicine) => total + medicine.quantity,
     0
@@ -75,24 +124,41 @@ function PharmacyDashboard({ onLogout }) {
     (medicine) => medicine.quantity === 0
   ).length;
 
-  // Medicine Status
-  const getStatus = (quantity) => {
-    if (quantity === 0) return "Out of Stock";
-    if (quantity <= 10) return "Low Stock";
-    return "In Stock";
-  };
+  const expiringSoon = medicines.filter(
+    (medicine) =>
+      getExpiryStatus(medicine.expiryDate) === "Expiring Soon"
+  ).length;
 
-  // Add Medicine
+  const expiredMedicines = medicines.filter(
+    (medicine) =>
+      getExpiryStatus(medicine.expiryDate) === "Expired"
+  ).length;
+
+  // Add new medicine
   const addMedicine = (e) => {
     e.preventDefault();
+
+    const quantity = Number(newMedicine.quantity);
+    const price = Number(newMedicine.price);
+
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      alert("Please enter a valid stock quantity.");
+      return;
+    }
+
+    if (!Number.isFinite(price) || price < 0) {
+      alert("Please enter a valid price.");
+      return;
+    }
 
     const medicine = {
       id: Date.now(),
       name: newMedicine.name.trim(),
       category: newMedicine.category.trim(),
-      quantity: Number(newMedicine.quantity),
-      price: Number(newMedicine.price),
-      status: getStatus(Number(newMedicine.quantity)),
+      quantity,
+      price,
+      batchNumber: newMedicine.batchNumber.trim(),
+      expiryDate: newMedicine.expiryDate,
     };
 
     setMedicines((previous) => [...previous, medicine]);
@@ -102,14 +168,18 @@ function PharmacyDashboard({ onLogout }) {
       category: "",
       quantity: "",
       price: "",
+      batchNumber: "",
+      expiryDate: "",
     });
 
     setShowForm(false);
   };
 
-  // Open Update Modal
+  // Open medicine update form
   const updateStock = (id) => {
-    const medicine = medicines.find((item) => item.id === id);
+    const medicine = medicines.find(
+      (item) => item.id === id
+    );
 
     if (!medicine) return;
 
@@ -119,10 +189,12 @@ function PharmacyDashboard({ onLogout }) {
       quantity: String(medicine.quantity),
       price: String(medicine.price),
       reason: "Stock Added",
+      batchNumber: medicine.batchNumber || "",
+      expiryDate: medicine.expiryDate || "",
     });
   };
 
-  // Save Updated Quantity and Price
+  // Save medicine changes
   const saveStockUpdate = (e) => {
     e.preventDefault();
 
@@ -130,7 +202,7 @@ function PharmacyDashboard({ onLogout }) {
     const price = Number(stockForm.price);
 
     if (!Number.isInteger(quantity) || quantity < 0) {
-      alert("Please enter a valid whole stock quantity.");
+      alert("Please enter a valid stock quantity.");
       return;
     }
 
@@ -150,24 +222,23 @@ function PharmacyDashboard({ onLogout }) {
               ...medicine,
               quantity,
               price,
-              status: getStatus(quantity),
+              batchNumber: stockForm.batchNumber.trim(),
+              expiryDate: stockForm.expiryDate,
             }
           : medicine
       )
     );
 
     setSelectedMedicine(null);
-
-    setStockForm({
-      quantity: "",
-      price: "",
-      reason: "Stock Added",
-    });
   };
 
-  // Delete Medicine
+  // Delete medicine
   const deleteMedicine = (id) => {
-    if (!window.confirm("Are you sure you want to delete this medicine?")) {
+    if (
+      !window.confirm(
+        "Are you sure you want to delete this medicine?"
+      )
+    ) {
       return;
     }
 
@@ -176,10 +247,20 @@ function PharmacyDashboard({ onLogout }) {
     );
   };
 
-  // Search Medicines
+  // Search by medicine name or batch number
   const filteredMedicines = medicines.filter((medicine) =>
-    medicine.name.toLowerCase().includes(search.toLowerCase())
+    `${medicine.name} ${medicine.batchNumber || ""}`
+      .toLowerCase()
+      .includes(search.toLowerCase())
   );
+
+  // Save pharmacy information
+  const savePharmacyProfile = (e) => {
+    e.preventDefault();
+
+    setProfileSaved(true);
+    alert("Pharmacy information saved successfully!");
+  };
 
   const navigation = [
     { name: "Dashboard", icon: "⌂" },
@@ -207,7 +288,9 @@ function PharmacyDashboard({ onLogout }) {
           {navigation.map((item) => (
             <button
               key={item.name}
-              className={activePage === item.name ? "active" : ""}
+              className={
+                activePage === item.name ? "active" : ""
+              }
               onClick={() => {
                 setActivePage(item.name);
                 setShowForm(false);
@@ -223,7 +306,10 @@ function PharmacyDashboard({ onLogout }) {
           <p>Need help managing your stock?</p>
           <span>Contact MediFind Support</span>
 
-          <button className="pharmacy-logout" onClick={onLogout}>
+          <button
+            className="pharmacy-logout"
+            onClick={onLogout}
+          >
             ↪ Log Out
           </button>
         </div>
@@ -258,6 +344,7 @@ function PharmacyDashboard({ onLogout }) {
                   information up to date.
                 </p>
               </div>
+
               <div className="welcome-icon">✚</div>
             </section>
 
@@ -285,6 +372,18 @@ function PharmacyDashboard({ onLogout }) {
                 <h2>{outOfStock}</h2>
                 <small>Currently unavailable</small>
               </div>
+
+              <div className="pharmacy-stat-card warning-card">
+                <span>Expiring Soon</span>
+                <h2>{expiringSoon}</h2>
+                <small>Within next 30 days</small>
+              </div>
+
+              <div className="pharmacy-stat-card danger-card">
+                <span>Expired Medicines</span>
+                <h2>{expiredMedicines}</h2>
+                <small>Remove from available stock</small>
+              </div>
             </section>
 
             <section className="pharmacy-content-card">
@@ -309,6 +408,9 @@ function PharmacyDashboard({ onLogout }) {
                 medicines={medicines.slice(0, 4)}
                 onUpdate={updateStock}
                 onDelete={deleteMedicine}
+                getStatus={getStatus}
+                getExpiryStatus={getExpiryStatus}
+                getDaysUntilExpiry={getDaysUntilExpiry}
               />
             </section>
           </>
@@ -332,7 +434,10 @@ function PharmacyDashboard({ onLogout }) {
             </div>
 
             {showForm && (
-              <form className="medicine-form" onSubmit={addMedicine}>
+              <form
+                className="medicine-form"
+                onSubmit={addMedicine}
+              >
                 <h3>Add New Medicine</h3>
 
                 <input
@@ -389,7 +494,37 @@ function PharmacyDashboard({ onLogout }) {
                   required
                 />
 
-                <button className="pharmacy-primary-btn" type="submit">
+                <input
+                  placeholder="Batch number"
+                  value={newMedicine.batchNumber}
+                  onChange={(e) =>
+                    setNewMedicine({
+                      ...newMedicine,
+                      batchNumber: e.target.value,
+                    })
+                  }
+                  required
+                />
+
+                <label className="expiry-input-label">
+                  Expiry date
+                  <input
+                    type="date"
+                    value={newMedicine.expiryDate}
+                    onChange={(e) =>
+                      setNewMedicine({
+                        ...newMedicine,
+                        expiryDate: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </label>
+
+                <button
+                  className="pharmacy-primary-btn"
+                  type="submit"
+                >
                   Save Medicine
                 </button>
 
@@ -405,7 +540,7 @@ function PharmacyDashboard({ onLogout }) {
 
             <input
               className="pharmacy-search"
-              placeholder="Search medicine..."
+              placeholder="Search medicine or batch number..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -414,6 +549,9 @@ function PharmacyDashboard({ onLogout }) {
               medicines={filteredMedicines}
               onUpdate={updateStock}
               onDelete={deleteMedicine}
+              getStatus={getStatus}
+              getExpiryStatus={getExpiryStatus}
+              getDaysUntilExpiry={getDaysUntilExpiry}
             />
           </section>
         )}
@@ -444,6 +582,54 @@ function PharmacyDashboard({ onLogout }) {
                   </div>
                 ))
             )}
+
+            <div className="expiry-alert-section">
+              <h3>Expiry Alerts</h3>
+
+              {medicines.filter((m) => {
+                const status = getExpiryStatus(m.expiryDate);
+                return (
+                  status === "Expired" ||
+                  status === "Expiring Soon"
+                );
+              }).length === 0 ? (
+                <p>No expiry alerts.</p>
+              ) : (
+                medicines
+                  .filter((m) => {
+                    const status = getExpiryStatus(m.expiryDate);
+                    return (
+                      status === "Expired" ||
+                      status === "Expiring Soon"
+                    );
+                  })
+                  .map((medicine) => (
+                    <div
+                      className="expiry-alert-row"
+                      key={`expiry-${medicine.id}`}
+                    >
+                      <div>
+                        <strong>{medicine.name}</strong>
+                        <p>
+                          Batch: {medicine.batchNumber}
+                          {" · "}
+                          Expiry: {medicine.expiryDate}
+                        </p>
+                      </div>
+
+                      <span
+                        className={
+                          getExpiryStatus(medicine.expiryDate) === "Expired"
+                            ? "expired-label"
+                            : "expiring-label"
+                        }
+                      >
+                        {getExpiryStatus(medicine.expiryDate)}
+                      </span>
+                    </div>
+                  ))
+              )}
+            </div>
           </section>
         )}
 
@@ -453,23 +639,54 @@ function PharmacyDashboard({ onLogout }) {
             <h2>Notifications</h2>
             <p>Your stock-related updates</p>
 
-            {lowStock + outOfStock === 0 ? (
-              <p>No stock alerts at the moment.</p>
+            {medicines.filter((m) => m.quantity <= 10).length === 0 &&
+            expiringSoon === 0 &&
+            expiredMedicines === 0 ? (
+              <p>No notifications at the moment.</p>
             ) : (
-              medicines
-                .filter((m) => m.quantity <= 10)
-                .map((medicine) => (
-                  <div className="alert-row" key={medicine.id}>
-                    <div>
-                      <strong>{medicine.name}</strong>
-                      <p>
-                        {medicine.quantity === 0
-                          ? "This medicine is out of stock."
-                          : "This medicine is running low."}
-                      </p>
+              <>
+                {medicines
+                  .filter((m) => m.quantity <= 10)
+                  .map((medicine) => (
+                    <div
+                      className="alert-row"
+                      key={`stock-${medicine.id}`}
+                    >
+                      <div>
+                        <strong>{medicine.name}</strong>
+                        <p>
+                          {medicine.quantity === 0
+                            ? "This medicine is out of stock."
+                            : "This medicine is running low."}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  ))}
+
+                {medicines
+                  .filter((m) => {
+                    const status = getExpiryStatus(m.expiryDate);
+                    return (
+                      status === "Expired" ||
+                      status === "Expiring Soon"
+                    );
+                  })
+                  .map((medicine) => (
+                    <div
+                      className="expiry-alert-row"
+                      key={`notification-expiry-${medicine.id}`}
+                    >
+                      <div>
+                        <strong>{medicine.name}</strong>
+                        <p>
+                          {getExpiryStatus(medicine.expiryDate)}
+                          {" · "}
+                          Expiry: {medicine.expiryDate}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+              </>
             )}
           </section>
         )}
@@ -477,32 +694,161 @@ function PharmacyDashboard({ onLogout }) {
         {/* PHARMACY PROFILE */}
         {activePage === "Pharmacy Profile" && (
           <section className="pharmacy-content-card">
-            <h2>Pharmacy Profile</h2>
-            <p>Manage your pharmacy information</p>
-
-            <div className="profile-details">
+            <div className="pharmacy-section-heading">
               <div>
-                <span>Pharmacy Name</span>
-                <strong>Your Pharmacy Name</strong>
-              </div>
-              <div>
-                <span>Owner Name</span>
-                <strong>Pharmacy Owner</strong>
-              </div>
-              <div>
-                <span>Email</span>
-                <strong>pharmacy@example.com</strong>
-              </div>
-              <div>
-                <span>Address</span>
-                <strong>Kathmandu, Nepal</strong>
+                <h2>Pharmacy Information</h2>
+                <p>
+                  Add your pharmacy contact and location details.
+                </p>
               </div>
             </div>
 
-            <p className="demo-note">
-              These are sample profile details. We will connect real
-              pharmacy information later.
-            </p>
+            <form
+              className="pharmacy-profile-form"
+              onSubmit={savePharmacyProfile}
+            >
+              <div className="profile-form-grid">
+                <div className="profile-form-group">
+                  <label>Pharmacy Name</label>
+                  <input
+                    type="text"
+                    placeholder="Enter pharmacy name"
+                    value={pharmacyProfile.pharmacyName}
+                    onChange={(e) => {
+                      setPharmacyProfile({
+                        ...pharmacyProfile,
+                        pharmacyName: e.target.value,
+                      });
+                      setProfileSaved(false);
+                    }}
+                    required
+                  />
+                </div>
+
+                <div className="profile-form-group">
+                  <label>Contact Number</label>
+                  <input
+                    type="tel"
+                    placeholder="+977 98XXXXXXXX"
+                    value={pharmacyProfile.contactNumber}
+                    onChange={(e) => {
+                      setPharmacyProfile({
+                        ...pharmacyProfile,
+                        contactNumber: e.target.value,
+                      });
+                      setProfileSaved(false);
+                    }}
+                    required
+                  />
+                </div>
+
+                <div className="profile-form-group">
+                  <label>Email Address</label>
+                  <input
+                    type="email"
+                    placeholder="pharmacy@example.com"
+                    value={pharmacyProfile.email}
+                    onChange={(e) => {
+                      setPharmacyProfile({
+                        ...pharmacyProfile,
+                        email: e.target.value,
+                      });
+                      setProfileSaved(false);
+                    }}
+                    required
+                  />
+                </div>
+
+                <div className="profile-form-group">
+                  <label>Location</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Koteshwor, Kathmandu"
+                    value={pharmacyProfile.location}
+                    onChange={(e) => {
+                      setPharmacyProfile({
+                        ...pharmacyProfile,
+                        location: e.target.value,
+                      });
+                      setProfileSaved(false);
+                    }}
+                    required
+                  />
+                </div>
+
+                <div className="profile-form-group">
+                  <label>Opening Time</label>
+                  <input
+                    type="time"
+                    value={pharmacyProfile.openingTime}
+                    onChange={(e) => {
+                      setPharmacyProfile({
+                        ...pharmacyProfile,
+                        openingTime: e.target.value,
+                      });
+                      setProfileSaved(false);
+                    }}
+                    required
+                  />
+                </div>
+
+                <div className="profile-form-group">
+                  <label>Closing Time</label>
+                  <input
+                    type="time"
+                    value={pharmacyProfile.closingTime}
+                    onChange={(e) => {
+                      setPharmacyProfile({
+                        ...pharmacyProfile,
+                        closingTime: e.target.value,
+                      });
+                      setProfileSaved(false);
+                    }}
+                    required
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="pharmacy-primary-btn profile-save-btn"
+              >
+                Save Pharmacy Information
+              </button>
+
+              {profileSaved && (
+                <p className="profile-success-message">
+                  Pharmacy information saved successfully.
+                </p>
+              )}
+            </form>
+
+            {/* INFORMATION PREVIEW */}
+            <div className="pharmacy-information-preview">
+              <div>
+                <h3>Pharmacy Information</h3>
+                <p>Contact the pharmacy before making your visit.</p>
+              </div>
+
+              <div className="pharmacy-preview-details">
+                <span>
+                  ☎ {pharmacyProfile.contactNumber || "Contact number not added"}
+                </span>
+
+                <span>
+                  ✉ {pharmacyProfile.email || "Email not added"}
+                </span>
+
+                <span>
+                  ◷ {pharmacyProfile.openingTime || "--:--"} -{" "}
+                  {pharmacyProfile.closingTime || "--:--"}
+                </span>
+
+                <span>
+                  ⚑ {pharmacyProfile.location || "Location not added"}
+                </span>
+              </div>
+            </div>
           </section>
         )}
 
@@ -511,7 +857,7 @@ function PharmacyDashboard({ onLogout }) {
         </footer>
       </main>
 
-      {/* UPDATE STOCK AND PRICE MODAL */}
+      {/* UPDATE MEDICINE MODAL */}
       {selectedMedicine && (
         <div
           className="stock-modal-overlay"
@@ -526,7 +872,7 @@ function PharmacyDashboard({ onLogout }) {
                 <span>INVENTORY MANAGEMENT</span>
                 <h2>Update Medicine</h2>
                 <p>
-                  Update medicine quantity and selling price.
+                  Update quantity, price, batch and expiry date.
                 </p>
               </div>
 
@@ -559,7 +905,6 @@ function PharmacyDashboard({ onLogout }) {
                   type="number"
                   min="0"
                   step="1"
-                  placeholder="Enter new quantity"
                   value={stockForm.quantity}
                   onChange={(e) =>
                     setStockForm({
@@ -577,12 +922,41 @@ function PharmacyDashboard({ onLogout }) {
                   type="number"
                   min="0"
                   step="0.01"
-                  placeholder="Enter medicine price"
                   value={stockForm.price}
                   onChange={(e) =>
                     setStockForm({
                       ...stockForm,
                       price: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </div>
+
+              <div className="stock-form-group">
+                <label>Batch Number</label>
+                <input
+                  type="text"
+                  value={stockForm.batchNumber}
+                  onChange={(e) =>
+                    setStockForm({
+                      ...stockForm,
+                      batchNumber: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </div>
+
+              <div className="stock-form-group">
+                <label>Expiry Date</label>
+                <input
+                  type="date"
+                  value={stockForm.expiryDate}
+                  onChange={(e) =>
+                    setStockForm({
+                      ...stockForm,
+                      expiryDate: e.target.value,
                     })
                   }
                   required
@@ -633,7 +1007,14 @@ function PharmacyDashboard({ onLogout }) {
 }
 
 // MEDICINE TABLE
-function MedicineTable({ medicines, onUpdate, onDelete }) {
+function MedicineTable({
+  medicines,
+  onUpdate,
+  onDelete,
+  getStatus,
+  getExpiryStatus,
+  getDaysUntilExpiry,
+}) {
   return (
     <div className="medicine-table-wrapper">
       <table className="medicine-table">
@@ -641,9 +1022,12 @@ function MedicineTable({ medicines, onUpdate, onDelete }) {
           <tr>
             <th>Medicine</th>
             <th>Category</th>
+            <th>Batch Number</th>
+            <th>Expiry Date</th>
             <th>Quantity</th>
             <th>Price</th>
             <th>Status</th>
+            <th>Expiry Status</th>
             <th>Actions</th>
           </tr>
         </thead>
@@ -651,48 +1035,81 @@ function MedicineTable({ medicines, onUpdate, onDelete }) {
         <tbody>
           {medicines.length === 0 ? (
             <tr>
-              <td colSpan="6">No medicines found.</td>
+              <td colSpan="9">No medicines found.</td>
             </tr>
           ) : (
-            medicines.map((medicine) => (
-              <tr key={medicine.id}>
-                <td>
-                  <strong>{medicine.name}</strong>
-                </td>
+            medicines.map((medicine) => {
+              const expiryStatus = getExpiryStatus(
+                medicine.expiryDate
+              );
 
-                <td>{medicine.category}</td>
+              const daysLeft = getDaysUntilExpiry(
+                medicine.expiryDate
+              );
 
-                <td>{medicine.quantity}</td>
+              return (
+                <tr key={medicine.id}>
+                  <td>
+                    <strong>{medicine.name}</strong>
+                  </td>
 
-                <td>Rs. {Number(medicine.price).toFixed(2)}</td>
+                  <td>{medicine.category}</td>
+                  <td>{medicine.batchNumber || "—"}</td>
+                  <td>{medicine.expiryDate || "—"}</td>
+                  <td>{medicine.quantity}</td>
+                  <td>Rs. {Number(medicine.price).toFixed(2)}</td>
 
-                <td>
-                  <span
-                    className={`stock-status ${
-                      medicine.quantity === 0
-                        ? "out"
-                        : medicine.quantity <= 10
-                        ? "low"
-                        : "available"
-                    }`}
-                  >
-                    {medicine.status}
-                  </span>
-                </td>
+                  <td>
+                    <span
+                      className={`stock-status ${
+                        medicine.quantity === 0
+                          ? "out"
+                          : medicine.quantity <= 10
+                          ? "low"
+                          : "available"
+                      }`}
+                    >
+                      {getStatus(medicine.quantity)}
+                    </span>
+                  </td>
 
-                <td>
-                  <div className="table-actions">
-                    <button onClick={() => onUpdate(medicine.id)}>
-                      Update
-                    </button>
+                  <td>
+                    <span
+                      className={`expiry-status ${
+                        expiryStatus === "Expired"
+                          ? "expired"
+                          : expiryStatus === "Expiring Soon"
+                          ? "expiring"
+                          : "valid"
+                      }`}
+                    >
+                      {expiryStatus}
 
-                    <button onClick={() => onDelete(medicine.id)}>
-                      Delete
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))
+                      {expiryStatus === "Expiring Soon" &&
+                      daysLeft !== null
+                        ? ` (${daysLeft} days)`
+                        : ""}
+                    </span>
+                  </td>
+
+                  <td>
+                    <div className="table-actions">
+                      <button
+                        onClick={() => onUpdate(medicine.id)}
+                      >
+                        Update
+                      </button>
+
+                      <button
+                        onClick={() => onDelete(medicine.id)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })
           )}
         </tbody>
       </table>
