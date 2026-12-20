@@ -14,7 +14,27 @@ function CustomerDashboard({ onLogout }) {
   const [searchMessage, setSearchMessage] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
 
-  const [wishlist, setWishlist] = useState([]);
+  // Keep each customer's wishlist separate and restore it after refresh/login.
+  const getWishlistStorageKey = () => {
+    try {
+      const user = JSON.parse(localStorage.getItem("medifindUser") || "{}");
+      return `medifindWishlist_${user.id || user._id || "guest"}`;
+    } catch (error) {
+      return "medifindWishlist_guest";
+    }
+  };
+
+  const [wishlist, setWishlist] = useState(() => {
+    try {
+      const saved = localStorage.getItem(getWishlistStorageKey());
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (error) {
+      console.error("Wishlist loading error:", error);
+      return [];
+    }
+  });
+
   const [selectedPharmacy, setSelectedPharmacy] = useState(null);
   const [previousPage, setPreviousPage] = useState("Dashboard");
 
@@ -39,6 +59,83 @@ function CustomerDashboard({ onLogout }) {
       unread: true,
     },
   ]);
+
+  // CUSTOMER PROFILE: load login information first.
+  const [profile, setProfile] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("medifindUser") || "{}");
+    } catch (error) {
+      console.error("Saved profile loading error:", error);
+      return {};
+    }
+  });
+
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState("");
+
+  // Automatically persist wishlist changes in the browser.
+  useEffect(() => {
+    try {
+      localStorage.setItem(getWishlistStorageKey(), JSON.stringify(wishlist));
+    } catch (error) {
+      console.error("Wishlist saving error:", error);
+    }
+  }, [wishlist]);
+
+  // Fetch authenticated customer's latest profile from MongoDB.
+  useEffect(() => {
+    const fetchCustomerProfile = async () => {
+      const token = localStorage.getItem("medifindToken");
+
+      if (!token) {
+        setProfileError("Login session not found. Please log in again.");
+        return;
+      }
+
+      try {
+        setProfileLoading(true);
+        setProfileError("");
+
+        const response = await fetch(`${API_URL}/auth/profile`, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.message || "Unable to load your profile.");
+        }
+
+        if (!data.user) {
+          throw new Error("Profile information was not returned by the server.");
+        }
+
+        const actualProfile = {
+          id: data.user._id || data.user.id || profile.id || "",
+          _id: data.user._id || data.user.id || profile._id || "",
+          fullName: data.user.fullName || "",
+          email: data.user.email || "",
+          phone: data.user.phone || "",
+          role: data.user.role || "patient",
+        };
+
+        setProfile(actualProfile);
+        localStorage.setItem("medifindUser", JSON.stringify(actualProfile));
+      } catch (error) {
+        console.error("Customer profile error:", error);
+        setProfileError(error.message || "Unable to load your profile.");
+      } finally {
+        setProfileLoading(false);
+      }
+    };
+
+    fetchCustomerProfile();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const cameraInput = useRef(null);
   const galleryInput = useRef(null);
@@ -104,7 +201,6 @@ function CustomerDashboard({ onLogout }) {
           expiryDate: item.expiryDate,
         });
 
-        // Use the most recent medicine update for the pharmacy.
         if (
           item.updatedAt &&
           (!groupedPharmacies[pharmacyId].updatedAt ||
@@ -223,7 +319,6 @@ function CustomerDashboard({ onLogout }) {
   // DETECT LOCATION WHEN DASHBOARD LOADS
   useEffect(() => {
     detectLocation();
-    // Initial location detection only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -371,29 +466,51 @@ function CustomerDashboard({ onLogout }) {
     setSearchMessage("");
   };
 
-  // WISHLIST
+  // WISHLIST: ADD OR REMOVE MEDICINES
   const isWishlisted = (medicineItem) =>
     wishlist.some((item) => item.id === medicineItem.id);
 
   const toggleWishlist = (medicineItem, pharmacy) => {
-    if (isWishlisted(medicineItem)) {
-      setWishlist((previous) =>
-        previous.filter((item) => item.id !== medicineItem.id)
+    setWishlist((previous) => {
+      const alreadySaved = previous.some(
+        (item) => item.id === medicineItem.id
       );
-    } else {
-      setWishlist((previous) => [
+
+      if (alreadySaved) {
+        return previous.filter((item) => item.id !== medicineItem.id);
+      }
+
+      return [
         ...previous,
         {
-          ...medicineItem,
-          pharmacyName: pharmacy.name,
-          pharmacyAddress: pharmacy.address,
+          id: medicineItem.id,
+          name: medicineItem.name,
+          genericName: medicineItem.genericName || "",
+          category: medicineItem.category || "",
+          price: Number(medicineItem.price || 0),
+          quantity: Number(medicineItem.quantity || 0),
+          pharmacyName: pharmacy.name || "Unknown Pharmacy",
+          pharmacyAddress: pharmacy.address || "Address not available",
+          pharmacyPhone: pharmacy.phone || "Not available",
+          pharmacyId: pharmacy.id || "",
+          savedAt: new Date().toISOString(),
         },
-      ]);
-    }
+      ];
+    });
   };
 
   const removeFromWishlist = (id) => {
     setWishlist((previous) => previous.filter((item) => item.id !== id));
+  };
+
+  const clearWishlist = () => {
+    if (wishlist.length === 0) return;
+
+    const confirmed = window.confirm(
+      "Are you sure you want to remove all medicines from your wishlist?"
+    );
+
+    if (confirmed) setWishlist([]);
   };
 
   // NOTIFICATIONS
@@ -505,7 +622,6 @@ function CustomerDashboard({ onLogout }) {
     if (!selectedPharmacy) return null;
 
     const pharmacy = selectedPharmacy;
-
     const freshness = getFreshness(pharmacy.updatedMinutes);
 
     const availableCount = pharmacy.medicines.filter(
@@ -910,9 +1026,7 @@ function CustomerDashboard({ onLogout }) {
                       ? `Results for "${medicine}"`
                       : "Nearby Medicines"}
                   </h2>
-                  <p>
-                    {searchResults.length} pharmacies found
-                  </p>
+                  <p>{searchResults.length} pharmacies found</p>
                 </div>
               </div>
 
@@ -951,39 +1065,49 @@ function CustomerDashboard({ onLogout }) {
         return (
           <>
             <div className="page-heading">
-              <span className="dashboard-eyebrow">
-                SAVED MEDICINES
-              </span>
+              <span className="dashboard-eyebrow">SAVED MEDICINES</span>
               <h1>My Wishlist</h1>
               <p>All your saved medicines in one place.</p>
             </div>
 
+            <div className="notification-page-heading">
+              <strong>Saved Medicines ({wishlist.length})</strong>
+              {wishlist.length > 0 && (
+                <button onClick={clearWishlist}>Clear Wishlist</button>
+              )}
+            </div>
+
             {wishlist.length > 0 ? (
               <div className="wishlist-list">
-                {wishlist.map((item) => (
-                  <div className="wishlist-card" key={item.id}>
-                    <div className="wishlist-medicine-icon">♡</div>
+                {wishlist.map((item) => {
+                  const status = getStockStatus(Number(item.quantity || 0));
 
-                    <div className="wishlist-medicine-info">
-                      <strong>{item.name}</strong>
-                      <p>{item.pharmacyName}</p>
-                      <small>{item.pharmacyAddress}</small>
-                      <strong className="wishlist-price">
-                        Rs. {item.price}
-                      </strong>
-                      <span className={getStockStatus(item.quantity).className}>
-                        {getStockStatus(item.quantity).label}
-                      </span>
+                  return (
+                    <div className="wishlist-card" key={item.id}>
+                      <div className="wishlist-medicine-icon">♡</div>
+
+                      <div className="wishlist-medicine-info">
+                        <strong>{item.name}</strong>
+                        {item.genericName && <p>{item.genericName}</p>}
+                        <p>{item.pharmacyName}</p>
+                        <small>{item.pharmacyAddress}</small>
+                        <strong className="wishlist-price">
+                          Rs. {Number(item.price || 0).toLocaleString("en-IN")}
+                        </strong>
+                        <span className={status.className}>{status.label}</span>
+                        <small>Available quantity when saved: {item.quantity}</small>
+                      </div>
+
+                      <button
+                        className="remove-wishlist"
+                        onClick={() => removeFromWishlist(item.id)}
+                        aria-label={`Remove ${item.name} from wishlist`}
+                      >
+                        ♥ Remove
+                      </button>
                     </div>
-
-                    <button
-                      className="remove-wishlist"
-                      onClick={() => removeFromWishlist(item.id)}
-                    >
-                      ♥ Remove
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="empty-state">
@@ -991,6 +1115,8 @@ function CustomerDashboard({ onLogout }) {
                 <h3>Your wishlist is empty</h3>
                 <p>
                   Click the heart icon beside a medicine to save it here.
+                  Your saved medicines will remain available after refreshing
+                  the page.
                 </p>
                 <button onClick={() => setActivePage("Dashboard")}>
                   Explore Medicines →
@@ -1043,34 +1169,45 @@ function CustomerDashboard({ onLogout }) {
         return (
           <>
             <div className="page-heading">
-              <span className="dashboard-eyebrow">
-                ACCOUNT SETTINGS
-              </span>
+              <span className="dashboard-eyebrow">ACCOUNT SETTINGS</span>
               <h1>My Profile</h1>
-              <p>View your personal account information.</p>
+              <p>View your registered MediFind account information.</p>
             </div>
 
             <div className="profile-card">
               <div className="profile-banner">
-                <div className="profile-avatar">D</div>
+                <div className="profile-avatar">
+                  {(profile?.fullName || profile?.name || "C")
+                    .trim()
+                    .charAt(0)
+                    .toUpperCase()}
+                </div>
                 <div>
-                  <h2>Customer</h2>
+                  <h2>{profile?.fullName || profile?.name || "Customer"}</h2>
                   <p>Patient Account</p>
                 </div>
               </div>
 
+              {profileLoading && (
+                <p className="demo-stock-note">Loading your latest profile...</p>
+              )}
+
+              {profileError && (
+                <p className="location-error" role="alert">{profileError}</p>
+              )}
+
               <div className="profile-details">
                 <div>
                   <label>Full Name</label>
-                  <strong>Customer Name</strong>
+                  <strong>{profile?.fullName || profile?.name || "Not available"}</strong>
                 </div>
                 <div>
                   <label>Email Address</label>
-                  <strong>customer@example.com</strong>
+                  <strong>{profile?.email || "Not available"}</strong>
                 </div>
                 <div>
                   <label>Phone Number</label>
-                  <strong>Not added yet</strong>
+                  <strong>{profile?.phone || "Not added"}</strong>
                 </div>
                 <div>
                   <label>Account Type</label>
@@ -1079,9 +1216,60 @@ function CustomerDashboard({ onLogout }) {
               </div>
 
               <p className="demo-stock-note">
-                Actual registered user information will be connected from the
-                backend in a future update.
+                Your account details are loaded from your registered MediFind profile.
               </p>
+
+              <button
+                type="button"
+                className="refresh-profile-btn"
+                onClick={() => {
+                  const token = localStorage.getItem("medifindToken");
+
+                  if (!token) {
+                    setProfileError("Please log in again to refresh your profile.");
+                    return;
+                  }
+
+                  setProfileLoading(true);
+                  setProfileError("");
+
+                  fetch(`${API_URL}/auth/profile`, {
+                    headers: {
+                      Authorization: `Bearer ${token}`,
+                    },
+                  })
+                    .then(async (response) => {
+                      const data = await response.json();
+
+                      if (!response.ok) {
+                        throw new Error(
+                          data.message || "Unable to refresh profile."
+                        );
+                      }
+
+                      const updatedProfile = {
+                        id: data.user._id || data.user.id || profile.id || "",
+                        _id: data.user._id || data.user.id || profile._id || "",
+                        fullName: data.user.fullName || "",
+                        email: data.user.email || "",
+                        phone: data.user.phone || "",
+                        role: data.user.role || "patient",
+                      };
+
+                      setProfile(updatedProfile);
+
+                      localStorage.setItem(
+                        "medifindUser",
+                        JSON.stringify(updatedProfile)
+                      );
+                    })
+                    .catch((error) => setProfileError(error.message))
+                    .finally(() => setProfileLoading(false));
+                }}
+                disabled={profileLoading}
+              >
+                {profileLoading ? "Refreshing..." : "Refresh Profile"}
+              </button>
             </div>
           </>
         );
@@ -1223,10 +1411,15 @@ function CustomerDashboard({ onLogout }) {
               {unreadCount > 0 && <span></span>}
             </button>
 
-            <div className="customer-avatar">D</div>
+            <div className="customer-avatar">
+              {(profile?.fullName || profile?.name || "C")
+                .trim()
+                .charAt(0)
+                .toUpperCase()}
+            </div>
 
             <div className="customer-info">
-              <strong>Customer</strong>
+              <strong>{profile?.fullName || profile?.name || "Customer"}</strong>
               <small>Patient Account</small>
             </div>
           </div>
