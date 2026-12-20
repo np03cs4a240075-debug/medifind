@@ -62,15 +62,13 @@ function App() {
     const password = form.elements.password.value;
     const confirmPassword = form.elements.confirmPassword?.value;
 
-    // Admin authentication is not configured yet
-    if (role === "admin") {
-      setError(
-        "Admin login is not configured yet. Please use Customer or Pharmacy login."
-      );
+    // ADMIN REGISTRATION IS NOT ALLOWED
+    if (isAdmin && isRegister) {
+      setError("Admin registration is not allowed.");
       return;
     }
 
-    // Registration validation
+    // REGISTRATION VALIDATION
     if (isRegister) {
       if (password !== confirmPassword) {
         setError("Passwords do not match. Please try again.");
@@ -84,11 +82,22 @@ function App() {
     }
 
     const backendRole =
-      role === "customer" ? "patient" : "pharmacy";
+      role === "customer"
+        ? "patient"
+        : role === "pharmacy"
+          ? "pharmacy"
+          : "admin";
 
     let payload;
 
-    if (isRegister) {
+    // ADMIN LOGIN PAYLOAD
+    if (isAdmin) {
+      payload = {
+        email,
+        password,
+      };
+    } else if (isRegister) {
+      // CUSTOMER REGISTRATION
       if (role === "customer") {
         payload = {
           role: backendRole,
@@ -98,6 +107,7 @@ function App() {
           phone,
         };
       } else {
+        // PHARMACY REGISTRATION
         payload = {
           role: backendRole,
           pharmacyName,
@@ -109,6 +119,7 @@ function App() {
         };
       }
     } else {
+      // CUSTOMER / PHARMACY LOGIN
       payload = {
         role: backendRole,
         email,
@@ -119,10 +130,13 @@ function App() {
     setIsSubmitting(true);
 
     try {
-      const endpoint = isRegister ? "register" : "login";
+      // SELECT BACKEND ENDPOINT
+      const endpoint = isAdmin
+        ? "admin/login"
+        : `auth/${isRegister ? "register" : "login"}`;
 
       const response = await fetch(
-        `http://localhost:5000/api/auth/${endpoint}`,
+        `http://localhost:5000/api/${endpoint}`,
         {
           method: "POST",
           headers: {
@@ -143,6 +157,7 @@ function App() {
       // REGISTRATION SUCCESS
       if (isRegister) {
         setError("");
+
         alert(
           data.message ||
             "Registration successful. Please login."
@@ -160,19 +175,20 @@ function App() {
         throw new Error("Login response is incomplete.");
       }
 
-      // Verify actual backend role
+      // VERIFY ACTUAL BACKEND ROLE
       const actualRole = data.user.role;
 
       if (
         (role === "customer" && actualRole !== "patient") ||
-        (role === "pharmacy" && actualRole !== "pharmacy")
+        (role === "pharmacy" && actualRole !== "pharmacy") ||
+        (role === "admin" && actualRole !== "admin")
       ) {
         throw new Error(
           "Your account type does not match the selected role."
         );
       }
 
-      // Store token only after successful login
+      // STORE TOKEN AND USER AFTER SUCCESSFUL LOGIN
       localStorage.setItem("medifindToken", data.token);
       localStorage.setItem(
         "medifindUser",
@@ -184,6 +200,8 @@ function App() {
         setIsCustomerDashboard(true);
       } else if (actualRole === "pharmacy") {
         setIsPharmacyDashboard(true);
+      } else if (actualRole === "admin") {
+        setIsAdminDashboard(true);
       }
     } catch (err) {
       setError(
@@ -564,7 +582,9 @@ function App() {
                     Remember me
                   </label>
 
-                  <a href="#forgot">Forgot password?</a>
+                  {!isAdmin && (
+                    <a href="#forgot">Forgot password?</a>
+                  )}
                 </div>
               )}
 
