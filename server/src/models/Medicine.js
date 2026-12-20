@@ -33,6 +33,12 @@ const medicineSchema = new mongoose.Schema(
       default: "",
     },
 
+    batchNumber: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
     price: {
       type: Number,
       required: true,
@@ -61,9 +67,6 @@ const medicineSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
-
-// A pharmacy can have multiple medicine records.
-// Each record belongs to one pharmacy.
 
 const Medicine = mongoose.model("Medicine", medicineSchema);
 
