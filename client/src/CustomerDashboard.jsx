@@ -14,26 +14,9 @@ function CustomerDashboard({ onLogout }) {
   const [searchMessage, setSearchMessage] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // Keep each customer's wishlist separate and restore it after refresh/login.
-  const getWishlistStorageKey = () => {
-    try {
-      const user = JSON.parse(localStorage.getItem("medifindUser") || "{}");
-      return `medifindWishlist_${user.id || user._id || "guest"}`;
-    } catch (error) {
-      return "medifindWishlist_guest";
-    }
-  };
-
-  const [wishlist, setWishlist] = useState(() => {
-    try {
-      const saved = localStorage.getItem(getWishlistStorageKey());
-      const parsed = saved ? JSON.parse(saved) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (error) {
-      console.error("Wishlist loading error:", error);
-      return [];
-    }
-  });
+  // WISHLIST: MongoDB backend data
+  const [wishlist, setWishlist] = useState([]);
+  const [wishlistLoading, setWishlistLoading] = useState(false);
 
   const [selectedPharmacy, setSelectedPharmacy] = useState(null);
   const [previousPage, setPreviousPage] = useState("Dashboard");
@@ -60,7 +43,7 @@ function CustomerDashboard({ onLogout }) {
     },
   ]);
 
-  // CUSTOMER PROFILE: load login information first.
+  // CUSTOMER PROFILE
   const [profile, setProfile] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("medifindUser") || "{}");
@@ -73,16 +56,75 @@ function CustomerDashboard({ onLogout }) {
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState("");
 
-  // Automatically persist wishlist changes in the browser.
-  useEffect(() => {
-    try {
-      localStorage.setItem(getWishlistStorageKey(), JSON.stringify(wishlist));
-    } catch (error) {
-      console.error("Wishlist saving error:", error);
-    }
-  }, [wishlist]);
+  const cameraInput = useRef(null);
+  const galleryInput = useRef(null);
 
-  // Fetch authenticated customer's latest profile from MongoDB.
+  // FETCH CUSTOMER WISHLIST FROM MONGODB
+  const fetchCustomerWishlist = async () => {
+    const token = localStorage.getItem("medifindToken");
+
+    if (!token) {
+      console.error("Login token not found.");
+      return;
+    }
+
+    try {
+      setWishlistLoading(true);
+
+      const response = await fetch(`${API_URL}/wishlist/my`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Unable to load wishlist.");
+      }
+
+      const formattedWishlist = (data.wishlist || [])
+        .filter((item) => item.medicine)
+        .map((item) => {
+          const medicineData = item.medicine;
+          const pharmacyData = medicineData.pharmacy || {};
+
+          return {
+            id: medicineData._id,
+            wishlistId: item._id,
+            name: medicineData.medicineName || item.medicineName,
+            genericName:
+              medicineData.genericName || item.genericName || "",
+            category: medicineData.category || item.category || "",
+            price: Number(medicineData.price || 0),
+            quantity: Number(medicineData.quantity || 0),
+            pharmacyName:
+              pharmacyData.pharmacyName || "Unknown Pharmacy",
+            pharmacyAddress:
+              pharmacyData.address || "Address not available",
+            pharmacyPhone: pharmacyData.phone || "Not available",
+            pharmacyId: pharmacyData._id || "",
+            savedAt: item.createdAt,
+          };
+        });
+
+      setWishlist(formattedWishlist);
+    } catch (error) {
+      console.error("Wishlist loading error:", error);
+    } finally {
+      setWishlistLoading(false);
+    }
+  };
+
+  // LOAD WISHLIST WHEN DASHBOARD OPENS
+  useEffect(() => {
+    fetchCustomerWishlist();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // FETCH AUTHENTICATED CUSTOMER PROFILE
   useEffect(() => {
     const fetchCustomerProfile = async () => {
       const token = localStorage.getItem("medifindToken");
@@ -111,7 +153,9 @@ function CustomerDashboard({ onLogout }) {
         }
 
         if (!data.user) {
-          throw new Error("Profile information was not returned by the server.");
+          throw new Error(
+            "Profile information was not returned by the server."
+          );
         }
 
         const actualProfile = {
@@ -124,10 +168,15 @@ function CustomerDashboard({ onLogout }) {
         };
 
         setProfile(actualProfile);
-        localStorage.setItem("medifindUser", JSON.stringify(actualProfile));
+        localStorage.setItem(
+          "medifindUser",
+          JSON.stringify(actualProfile)
+        );
       } catch (error) {
         console.error("Customer profile error:", error);
-        setProfileError(error.message || "Unable to load your profile.");
+        setProfileError(
+          error.message || "Unable to load your profile."
+        );
       } finally {
         setProfileLoading(false);
       }
@@ -137,11 +186,12 @@ function CustomerDashboard({ onLogout }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const cameraInput = useRef(null);
-  const galleryInput = useRef(null);
-
   // FETCH MEDICINES FROM BACKEND
-  const fetchNearbyMedicines = async (latitude, longitude, search = "") => {
+  const fetchNearbyMedicines = async (
+    latitude,
+    longitude,
+    search = ""
+  ) => {
     try {
       setLoadingMedicines(true);
       setApiError("");
@@ -217,7 +267,8 @@ function CustomerDashboard({ onLogout }) {
             ? Math.max(
                 0,
                 Math.floor(
-                  (Date.now() - new Date(pharmacy.updatedAt).getTime()) /
+                  (Date.now() -
+                    new Date(pharmacy.updatedAt).getTime()) /
                     60000
                 )
               )
@@ -230,12 +281,12 @@ function CustomerDashboard({ onLogout }) {
               minutes === null
                 ? "Update time unavailable"
                 : minutes < 1
-                ? "Just now"
-                : minutes < 60
-                ? `${minutes} minutes ago`
-                : minutes < 1440
-                ? `${Math.floor(minutes / 60)} hours ago`
-                : `${Math.floor(minutes / 1440)} days ago`,
+                  ? "Just now"
+                  : minutes < 60
+                    ? `${minutes} minutes ago`
+                    : minutes < 1440
+                      ? `${Math.floor(minutes / 60)} hours ago`
+                      : `${Math.floor(minutes / 1440)} days ago`,
             distance:
               pharmacy.distanceValue < 1
                 ? `${Math.round(pharmacy.distanceValue * 1000)} m away`
@@ -271,7 +322,9 @@ function CustomerDashboard({ onLogout }) {
   // DETECT CURRENT LOCATION
   const detectLocation = () => {
     if (!navigator.geolocation) {
-      setLocationError("Your browser does not support location detection.");
+      setLocationError(
+        "Your browser does not support location detection."
+      );
       return;
     }
 
@@ -303,7 +356,9 @@ function CustomerDashboard({ onLogout }) {
         } else if (error.code === error.POSITION_UNAVAILABLE) {
           setLocationError("Your current location is unavailable.");
         } else if (error.code === error.TIMEOUT) {
-          setLocationError("Location request timed out. Please try again.");
+          setLocationError(
+            "Location request timed out. Please try again."
+          );
         } else {
           setLocationError("Unable to detect location.");
         }
@@ -343,7 +398,10 @@ function CustomerDashboard({ onLogout }) {
   // STOCK FRESHNESS
   const getFreshness = (minutes) => {
     if (minutes === null || minutes === undefined) {
-      return { label: "Update unavailable", className: "warning" };
+      return {
+        label: "Update unavailable",
+        className: "warning",
+      };
     }
 
     if (minutes <= 30) {
@@ -360,7 +418,10 @@ function CustomerDashboard({ onLogout }) {
   // STOCK STATUS
   const getStockStatus = (quantity) => {
     if (quantity === 0) {
-      return { label: "Out of Stock", className: "stock-unavailable" };
+      return {
+        label: "Out of Stock",
+        className: "stock-unavailable",
+      };
     }
 
     if (quantity <= 5) {
@@ -389,7 +450,9 @@ function CustomerDashboard({ onLogout }) {
 
     setSelectedImage(file);
     setImagePreview(URL.createObjectURL(file));
-    setSearchMessage("Photo selected. Ready for medicine recognition.");
+    setSearchMessage(
+      "Photo selected. Ready for medicine recognition."
+    );
     event.target.value = "";
   };
 
@@ -422,7 +485,9 @@ function CustomerDashboard({ onLogout }) {
   // PHOTO OCR
   const handlePhotoSearch = async () => {
     if (!selectedImage) {
-      setSearchMessage("Please take or upload a medicine photo first.");
+      setSearchMessage(
+        "Please take or upload a medicine photo first."
+      );
       return;
     }
 
@@ -452,7 +517,9 @@ function CustomerDashboard({ onLogout }) {
       );
     } catch (error) {
       console.error("OCR Error:", error);
-      setSearchMessage("Unable to read this image. Please try another photo.");
+      setSearchMessage(
+        "Unable to read this image. Please try another photo."
+      );
     } finally {
       if (worker) await worker.terminate();
       setIsProcessing(false);
@@ -466,51 +533,163 @@ function CustomerDashboard({ onLogout }) {
     setSearchMessage("");
   };
 
-  // WISHLIST: ADD OR REMOVE MEDICINES
+  // WISHLIST: CHECK IF MEDICINE IS SAVED
   const isWishlisted = (medicineItem) =>
     wishlist.some((item) => item.id === medicineItem.id);
 
-  const toggleWishlist = (medicineItem, pharmacy) => {
-    setWishlist((previous) => {
-      const alreadySaved = previous.some(
-        (item) => item.id === medicineItem.id
+  // WISHLIST: ADD OR REMOVE FROM MONGODB
+  const toggleWishlist = async (medicineItem, pharmacy) => {
+    const token = localStorage.getItem("medifindToken");
+
+    if (!token) {
+      alert("Please login again to use wishlist.");
+      return;
+    }
+
+    const existing = wishlist.find(
+      (item) => item.id === medicineItem.id
+    );
+
+    try {
+      if (existing) {
+        const response = await fetch(
+          `${API_URL}/wishlist/${existing.wishlistId}`,
+          {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            data.message || "Unable to remove wishlist item."
+          );
+        }
+
+        setWishlist((previous) =>
+          previous.filter(
+            (item) => item.id !== medicineItem.id
+          )
+        );
+      } else {
+        const response = await fetch(`${API_URL}/wishlist`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            medicineId: medicineItem.id,
+          }),
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            data.message || "Unable to add wishlist item."
+          );
+        }
+
+        await fetchCustomerWishlist();
+      }
+    } catch (error) {
+      console.error("Wishlist update error:", error);
+      alert(error.message);
+    }
+  };
+
+  // REMOVE ONE WISHLIST ITEM
+  const removeFromWishlist = async (id) => {
+    const item = wishlist.find(
+      (medicineItem) => medicineItem.id === id
+    );
+
+    if (!item) return;
+
+    const token = localStorage.getItem("medifindToken");
+
+    if (!token) {
+      alert("Please login again.");
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        `${API_URL}/wishlist/${item.wishlistId}`,
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
       );
 
-      if (alreadySaved) {
-        return previous.filter((item) => item.id !== medicineItem.id);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || "Unable to remove wishlist item."
+        );
       }
 
-      return [
-        ...previous,
-        {
-          id: medicineItem.id,
-          name: medicineItem.name,
-          genericName: medicineItem.genericName || "",
-          category: medicineItem.category || "",
-          price: Number(medicineItem.price || 0),
-          quantity: Number(medicineItem.quantity || 0),
-          pharmacyName: pharmacy.name || "Unknown Pharmacy",
-          pharmacyAddress: pharmacy.address || "Address not available",
-          pharmacyPhone: pharmacy.phone || "Not available",
-          pharmacyId: pharmacy.id || "",
-          savedAt: new Date().toISOString(),
-        },
-      ];
-    });
+      setWishlist((previous) =>
+        previous.filter((medicineItem) => medicineItem.id !== id)
+      );
+    } catch (error) {
+      console.error("Remove wishlist error:", error);
+      alert(error.message);
+    }
   };
 
-  const removeFromWishlist = (id) => {
-    setWishlist((previous) => previous.filter((item) => item.id !== id));
-  };
-
-  const clearWishlist = () => {
+  // CLEAR ALL WISHLIST ITEMS
+  const clearWishlist = async () => {
     if (wishlist.length === 0) return;
 
     const confirmed = window.confirm(
       "Are you sure you want to remove all medicines from your wishlist?"
     );
 
-    if (confirmed) setWishlist([]);
+    if (!confirmed) return;
+
+    const token = localStorage.getItem("medifindToken");
+
+    if (!token) {
+      alert("Please login again.");
+      return;
+    }
+
+    try {
+      await Promise.all(
+        wishlist.map(async (item) => {
+          const response = await fetch(
+            `${API_URL}/wishlist/${item.wishlistId}`,
+            {
+              method: "DELETE",
+              headers: {
+                Authorization: `Bearer ${token}`,
+              },
+            }
+          );
+
+          if (!response.ok) {
+            throw new Error(
+              "Some wishlist items could not be removed."
+            );
+          }
+        })
+      );
+
+      setWishlist([]);
+    } catch (error) {
+      console.error("Clear wishlist error:", error);
+      alert(error.message);
+      await fetchCustomerWishlist();
+    }
   };
 
   // NOTIFICATIONS
@@ -520,7 +699,9 @@ function CustomerDashboard({ onLogout }) {
     );
   };
 
-  const unreadCount = notifications.filter((item) => item.unread).length;
+  const unreadCount = notifications.filter(
+    (item) => item.unread
+  ).length;
 
   // OPEN PHARMACY DETAILS
   const openPharmacyDetails = (pharmacy) => {
@@ -559,8 +740,12 @@ function CustomerDashboard({ onLogout }) {
           type="button"
           className={`wishlist-heart ${saved ? "active" : ""}`}
           onClick={() => toggleWishlist(item, pharmacy)}
-          aria-label={saved ? "Remove from wishlist" : "Add to wishlist"}
-          title={saved ? "Remove from wishlist" : "Add to wishlist"}
+          aria-label={
+            saved ? "Remove from wishlist" : "Add to wishlist"
+          }
+          title={
+            saved ? "Remove from wishlist" : "Add to wishlist"
+          }
         >
           {saved ? "♥" : "♡"}
         </button>
@@ -694,7 +879,10 @@ function CustomerDashboard({ onLogout }) {
               const saved = isWishlisted(item);
 
               return (
-                <div className="pharmacy-detail-medicine" key={item.id}>
+                <div
+                  className="pharmacy-detail-medicine"
+                  key={item.id}
+                >
                   <div className="detail-medicine-icon">✚</div>
 
                   <div className="detail-medicine-info">
@@ -721,7 +909,9 @@ function CustomerDashboard({ onLogout }) {
                     className={`wishlist-heart ${saved ? "active" : ""}`}
                     onClick={() => toggleWishlist(item, pharmacy)}
                     title={
-                      saved ? "Remove from wishlist" : "Add to wishlist"
+                      saved
+                        ? "Remove from wishlist"
+                        : "Add to wishlist"
                     }
                   >
                     {saved ? "♥" : "♡"}
@@ -797,7 +987,8 @@ function CustomerDashboard({ onLogout }) {
             <div>
               <h3>Not sure how to type the name?</h3>
               <p>
-                Take a photo of your medicine packet or upload an existing picture.
+                Take a photo of your medicine packet or upload an existing
+                picture.
               </p>
             </div>
           </div>
@@ -911,7 +1102,8 @@ function CustomerDashboard({ onLogout }) {
                   Hello, Welcome to <span>MediFind!</span>
                 </h1>
                 <p>
-                  Find your medicines easily. Search by name or simply take a photo.
+                  Find your medicines easily. Search by name or simply take
+                  a photo.
                 </p>
               </div>
               <div className="welcome-decoration">✚</div>
@@ -983,14 +1175,15 @@ function CustomerDashboard({ onLogout }) {
               )}
 
               {apiError && (
-                <p className="location-status-message">
-                  {apiError}
-                </p>
+                <p className="location-status-message">{apiError}</p>
               )}
 
               <div className="pharmacy-list">
                 {pharmacies.map((pharmacy) => (
-                  <PharmacyCard key={pharmacy.id} pharmacy={pharmacy} />
+                  <PharmacyCard
+                    key={pharmacy.id}
+                    pharmacy={pharmacy}
+                  />
                 ))}
               </div>
 
@@ -1037,14 +1230,15 @@ function CustomerDashboard({ onLogout }) {
               )}
 
               {apiError && (
-                <p className="location-status-message">
-                  {apiError}
-                </p>
+                <p className="location-status-message">{apiError}</p>
               )}
 
               <div className="pharmacy-list">
                 {searchResults.map((pharmacy) => (
-                  <PharmacyCard key={pharmacy.id} pharmacy={pharmacy} />
+                  <PharmacyCard
+                    key={pharmacy.id}
+                    pharmacy={pharmacy}
+                  />
                 ))}
               </div>
 
@@ -1072,33 +1266,59 @@ function CustomerDashboard({ onLogout }) {
 
             <div className="notification-page-heading">
               <strong>Saved Medicines ({wishlist.length})</strong>
+
               {wishlist.length > 0 && (
-                <button onClick={clearWishlist}>Clear Wishlist</button>
+                <button
+                  type="button"
+                  onClick={clearWishlist}
+                  disabled={wishlistLoading}
+                >
+                  Clear Wishlist
+                </button>
               )}
             </div>
+
+            {wishlistLoading && (
+              <p className="location-status-message">
+                Loading your saved medicines...
+              </p>
+            )}
 
             {wishlist.length > 0 ? (
               <div className="wishlist-list">
                 {wishlist.map((item) => {
-                  const status = getStockStatus(Number(item.quantity || 0));
+                  const status = getStockStatus(
+                    Number(item.quantity || 0)
+                  );
 
                   return (
-                    <div className="wishlist-card" key={item.id}>
+                    <div className="wishlist-card" key={item.wishlistId}>
                       <div className="wishlist-medicine-icon">♡</div>
 
                       <div className="wishlist-medicine-info">
                         <strong>{item.name}</strong>
+
                         {item.genericName && <p>{item.genericName}</p>}
+
                         <p>{item.pharmacyName}</p>
                         <small>{item.pharmacyAddress}</small>
+
                         <strong className="wishlist-price">
-                          Rs. {Number(item.price || 0).toLocaleString("en-IN")}
+                          Rs.{" "}
+                          {Number(item.price || 0).toLocaleString("en-IN")}
                         </strong>
-                        <span className={status.className}>{status.label}</span>
-                        <small>Available quantity when saved: {item.quantity}</small>
+
+                        <span className={status.className}>
+                          {status.label}
+                        </span>
+
+                        <small>
+                          Current available quantity: {item.quantity}
+                        </small>
                       </div>
 
                       <button
+                        type="button"
                         className="remove-wishlist"
                         onClick={() => removeFromWishlist(item.id)}
                         aria-label={`Remove ${item.name} from wishlist`}
@@ -1110,18 +1330,23 @@ function CustomerDashboard({ onLogout }) {
                 })}
               </div>
             ) : (
-              <div className="empty-state">
-                <span>♡</span>
-                <h3>Your wishlist is empty</h3>
-                <p>
-                  Click the heart icon beside a medicine to save it here.
-                  Your saved medicines will remain available after refreshing
-                  the page.
-                </p>
-                <button onClick={() => setActivePage("Dashboard")}>
-                  Explore Medicines →
-                </button>
-              </div>
+              !wishlistLoading && (
+                <div className="empty-state">
+                  <span>♡</span>
+                  <h3>Your wishlist is empty</h3>
+                  <p>
+                    Click the heart icon beside a medicine to save it here.
+                    Your saved medicines will remain available after
+                    refreshing the page.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActivePage("Dashboard")}
+                  >
+                    Explore Medicines →
+                  </button>
+                </div>
+              )
             )}
           </>
         );
@@ -1137,7 +1362,7 @@ function CustomerDashboard({ onLogout }) {
 
             <div className="notification-page-heading">
               <strong>{unreadCount} unread notifications</strong>
-              <button onClick={markAllRead}>
+              <button type="button" onClick={markAllRead}>
                 Mark all as read
               </button>
             </div>
@@ -1158,7 +1383,9 @@ function CustomerDashboard({ onLogout }) {
                     <small>{item.time}</small>
                   </div>
 
-                  {item.unread && <span className="unread-dot"></span>}
+                  {item.unread && (
+                    <span className="unread-dot"></span>
+                  )}
                 </article>
               ))}
             </div>
@@ -1169,9 +1396,13 @@ function CustomerDashboard({ onLogout }) {
         return (
           <>
             <div className="page-heading">
-              <span className="dashboard-eyebrow">ACCOUNT SETTINGS</span>
+              <span className="dashboard-eyebrow">
+                ACCOUNT SETTINGS
+              </span>
               <h1>My Profile</h1>
-              <p>View your registered MediFind account information.</p>
+              <p>
+                View your registered MediFind account information.
+              </p>
             </div>
 
             <div className="profile-card">
@@ -1182,33 +1413,47 @@ function CustomerDashboard({ onLogout }) {
                     .charAt(0)
                     .toUpperCase()}
                 </div>
+
                 <div>
-                  <h2>{profile?.fullName || profile?.name || "Customer"}</h2>
+                  <h2>
+                    {profile?.fullName || profile?.name || "Customer"}
+                  </h2>
                   <p>Patient Account</p>
                 </div>
               </div>
 
               {profileLoading && (
-                <p className="demo-stock-note">Loading your latest profile...</p>
+                <p className="demo-stock-note">
+                  Loading your latest profile...
+                </p>
               )}
 
               {profileError && (
-                <p className="location-error" role="alert">{profileError}</p>
+                <p className="location-error" role="alert">
+                  {profileError}
+                </p>
               )}
 
               <div className="profile-details">
                 <div>
                   <label>Full Name</label>
-                  <strong>{profile?.fullName || profile?.name || "Not available"}</strong>
+                  <strong>
+                    {profile?.fullName ||
+                      profile?.name ||
+                      "Not available"}
+                  </strong>
                 </div>
+
                 <div>
                   <label>Email Address</label>
                   <strong>{profile?.email || "Not available"}</strong>
                 </div>
+
                 <div>
                   <label>Phone Number</label>
                   <strong>{profile?.phone || "Not added"}</strong>
                 </div>
+
                 <div>
                   <label>Account Type</label>
                   <strong>Patient / Customer</strong>
@@ -1216,7 +1461,8 @@ function CustomerDashboard({ onLogout }) {
               </div>
 
               <p className="demo-stock-note">
-                Your account details are loaded from your registered MediFind profile.
+                Your account details are loaded from your registered
+                MediFind profile.
               </p>
 
               <button
@@ -1226,7 +1472,9 @@ function CustomerDashboard({ onLogout }) {
                   const token = localStorage.getItem("medifindToken");
 
                   if (!token) {
-                    setProfileError("Please log in again to refresh your profile.");
+                    setProfileError(
+                      "Please log in again to refresh your profile."
+                    );
                     return;
                   }
 
@@ -1248,8 +1496,16 @@ function CustomerDashboard({ onLogout }) {
                       }
 
                       const updatedProfile = {
-                        id: data.user._id || data.user.id || profile.id || "",
-                        _id: data.user._id || data.user.id || profile._id || "",
+                        id:
+                          data.user._id ||
+                          data.user.id ||
+                          profile.id ||
+                          "",
+                        _id:
+                          data.user._id ||
+                          data.user.id ||
+                          profile._id ||
+                          "",
                         fullName: data.user.fullName || "",
                         email: data.user.email || "",
                         phone: data.user.phone || "",
@@ -1263,7 +1519,9 @@ function CustomerDashboard({ onLogout }) {
                         JSON.stringify(updatedProfile)
                       );
                     })
-                    .catch((error) => setProfileError(error.message))
+                    .catch((error) =>
+                      setProfileError(error.message)
+                    )
                     .finally(() => setProfileLoading(false));
                 }}
                 disabled={profileLoading}
@@ -1289,14 +1547,17 @@ function CustomerDashboard({ onLogout }) {
               <div className="support-icon">?</div>
               <h2>How can we help you?</h2>
               <p>
-                You can search medicines by typing their name or uploading a
-                clear photo of the medicine packet.
+                You can search medicines by typing their name or uploading
+                a clear photo of the medicine packet.
               </p>
               <p>
-                Please check the pharmacy stock freshness before visiting a
-                pharmacy. Stock availability can change.
+                Please check the pharmacy stock freshness before visiting
+                a pharmacy. Stock availability can change.
               </p>
-              <button onClick={() => setActivePage("Dashboard")}>
+              <button
+                type="button"
+                onClick={() => setActivePage("Dashboard")}
+              >
                 Back to Dashboard
               </button>
             </div>
@@ -1329,6 +1590,10 @@ function CustomerDashboard({ onLogout }) {
               onClick={() => {
                 setSelectedPharmacy(null);
                 setActivePage(item.name);
+
+                if (item.name === "My Wishlist") {
+                  fetchCustomerWishlist();
+                }
               }}
             >
               <span className="sidebar-icon">{item.icon}</span>
@@ -1347,7 +1612,10 @@ function CustomerDashboard({ onLogout }) {
           <div className="sidebar-help">
             <span>Need help?</span>
             <p>We're here to help you find your medicine.</p>
-            <button onClick={() => setActivePage("Help & Support")}>
+            <button
+              type="button"
+              onClick={() => setActivePage("Help & Support")}
+            >
               Get Support →
             </button>
           </div>
@@ -1369,8 +1637,8 @@ function CustomerDashboard({ onLogout }) {
               {locationLoading
                 ? "Detecting location..."
                 : userLocation
-                ? "Current location detected"
-                : "Location not detected"}
+                  ? "Current location detected"
+                  : "Location not detected"}
 
               <button
                 type="button"
@@ -1419,7 +1687,9 @@ function CustomerDashboard({ onLogout }) {
             </div>
 
             <div className="customer-info">
-              <strong>{profile?.fullName || profile?.name || "Customer"}</strong>
+              <strong>
+                {profile?.fullName || profile?.name || "Customer"}
+              </strong>
               <small>Patient Account</small>
             </div>
           </div>
