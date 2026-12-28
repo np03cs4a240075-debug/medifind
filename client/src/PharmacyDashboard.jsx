@@ -1,5 +1,6 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Html5Qrcode } from "html5-qrcode";
 import "./PharmacyDashboard.css";
 
 const API_URL = "http://localhost:5000/api";
@@ -28,6 +29,21 @@ function PharmacyDashboard({ onLogout }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+
+  // CUSTOMER INTERESTS
+  const [customerInterests, setCustomerInterests] = useState([]);
+  const [interestsLoading, setInterestsLoading] = useState(false);
+  const [interestsError, setInterestsError] = useState("");
+
+  // QR code and scanner states
+  const [qrImage, setQrImage] = useState("");
+  const [qrMedicine, setQrMedicine] = useState(null);
+  const [scannedMedicine, setScannedMedicine] = useState(null);
+  const [qrLoading, setQrLoading] = useState(false);
+  const [scanError, setScanError] = useState("");
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [fileScanLoading, setFileScanLoading] = useState(false);
+  const scannerRef = useRef(null);
 
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState("");
@@ -110,6 +126,172 @@ function PharmacyDashboard({ onLogout }) {
     }
   };
 
+  // FETCH CUSTOMER INTERESTS FOR THIS PHARMACY
+  const fetchCustomerInterests = async () => {
+    try {
+      setInterestsLoading(true);
+      setInterestsError("");
+
+      const data = await apiRequest("/wishlist/pharmacy");
+
+      setCustomerInterests(data.wishlistInterests || []);
+    } catch (err) {
+      console.error("Customer interests error:", err);
+      setInterestsError(
+        err.message || "Unable to load customer interests."
+      );
+    } finally {
+      setInterestsLoading(false);
+    }
+  };
+
+  // Generate and display a permanent QR code for a medicine batch
+  const generateQR = async (medicine) => {
+    try {
+      setQrLoading(true);
+      setQrImage("");
+      setQrMedicine(null);
+      setScannedMedicine(null);
+      setScanError("");
+
+      const data = await apiRequest(
+        `/qr/generate/${medicine.id}`
+      );
+
+      setQrImage(data.qrCode);
+      setQrMedicine(data.medicine);
+      setScannedMedicine(data.medicine);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setQrLoading(false);
+    }
+  };
+
+  // Open the camera scanner
+  const startQRScanner = () => {
+    setScanError("");
+    setScannedMedicine(null);
+    setQrImage("");
+    setQrMedicine(null);
+    setScannerOpen(true);
+  };
+
+  // Scan a QR code from an uploaded image
+  const scanQRFromImage = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      setScanError("Please select a valid image file.");
+      return;
+    }
+
+    let imageScanner;
+
+    try {
+      setFileScanLoading(true);
+      setScanError("");
+      setScannedMedicine(null);
+
+      imageScanner = new Html5Qrcode("medifind-qr-file-reader");
+      const decodedText = await imageScanner.scanFile(file, true);
+
+      const data = await apiRequest(
+        `/qr/${encodeURIComponent(decodedText)}`
+      );
+
+      setScannedMedicine(data.medicine);
+    } catch (err) {
+      setScanError(
+        err?.message?.includes("No QR code found")
+          ? "No QR code was detected in this image. Please try a clearer image."
+          : err.message || "Unable to scan this image."
+      );
+    } finally {
+      if (imageScanner) {
+        try {
+          await imageScanner.clear();
+        } catch (err) {
+          console.error("Unable to clear image scanner:", err);
+        }
+      }
+      setFileScanLoading(false);
+    }
+  };
+
+  const closeQRScanner = async () => {
+    try {
+      if (scannerRef.current?.isScanning) {
+        await scannerRef.current.stop();
+      }
+    } catch (err) {
+      console.error("Unable to stop QR scanner:", err);
+    } finally {
+      scannerRef.current = null;
+      setScannerOpen(false);
+    }
+  };
+
+  // Start and clean up camera scanner
+  useEffect(() => {
+    if (!scannerOpen) return undefined;
+
+    let cancelled = false;
+    const scanner = new Html5Qrcode("medifind-qr-reader");
+    scannerRef.current = scanner;
+
+    const startScanner = async () => {
+      try {
+        await scanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 250, height: 250 } },
+          async (decodedText) => {
+            if (cancelled) return;
+
+            try {
+              await scanner.stop();
+            } catch (err) {
+              console.error("Unable to stop QR scanner:", err);
+            }
+
+            scannerRef.current = null;
+            setScannerOpen(false);
+
+            try {
+              const data = await apiRequest(
+                `/qr/${encodeURIComponent(decodedText)}`
+              );
+              setScannedMedicine(data.medicine);
+              setScanError("");
+            } catch (err) {
+              setScanError(err.message);
+            }
+          },
+          () => {}
+        );
+      } catch (err) {
+        if (!cancelled) {
+          setScanError(
+            "Camera start garna sakiyena. Browser permission ra camera access check garnu."
+          );
+        }
+      }
+    };
+
+    startScanner();
+
+    return () => {
+      cancelled = true;
+      if (scannerRef.current === scanner) {
+        scanner.stop().catch(() => {});
+        scannerRef.current = null;
+      }
+    };
+  }, [scannerOpen]);
+
   // Load inventory when dashboard opens
   useEffect(() => {
     fetchMedicines();
@@ -170,6 +352,17 @@ function PharmacyDashboard({ onLogout }) {
   const expiredMedicines = medicines.filter(
     (medicine) =>
       getExpiryStatus(medicine.expiryDate) === "Expired"
+  ).length;
+
+  // Customer interest calculations
+  const totalCustomerInterests = customerInterests.reduce(
+    (total, item) =>
+      total + Number(item.interestedCustomers || 0),
+    0
+  );
+
+  const interestedOutOfStock = customerInterests.filter(
+    (item) => item.stockStatus === "Out of Stock"
   ).length;
 
   // Add medicine through backend
@@ -312,6 +505,10 @@ function PharmacyDashboard({ onLogout }) {
         previous.filter((medicine) => medicine.id !== id)
       );
 
+      setCustomerInterests((previous) =>
+        previous.filter((item) => item.medicineId !== id)
+      );
+
       alert("Medicine deleted successfully!");
     } catch (err) {
       alert(err.message);
@@ -336,6 +533,7 @@ function PharmacyDashboard({ onLogout }) {
   const navigation = [
     { name: "Dashboard", icon: "⌂" },
     { name: "Medicine Inventory", icon: "▤" },
+    { name: "Customer Interests", icon: "♡" },
     { name: "Stock Alerts", icon: "⚑" },
     { name: "Notifications", icon: "♧" },
     { name: "Pharmacy Profile", icon: "♙" },
@@ -365,6 +563,10 @@ function PharmacyDashboard({ onLogout }) {
               onClick={() => {
                 setActivePage(item.name);
                 setShowForm(false);
+
+                if (item.name === "Customer Interests") {
+                  fetchCustomerInterests();
+                }
               }}
             >
               <span>{item.icon}</span>
@@ -495,6 +697,7 @@ function PharmacyDashboard({ onLogout }) {
                     medicines={medicines.slice(0, 4)}
                     onUpdate={updateStock}
                     onDelete={deleteMedicine}
+                    onGenerateQR={generateQR}
                     getStatus={getStatus}
                     getExpiryStatus={getExpiryStatus}
                     getDaysUntilExpiry={getDaysUntilExpiry}
@@ -512,12 +715,42 @@ function PharmacyDashboard({ onLogout }) {
                     <p>Manage all your registered medicines</p>
                   </div>
 
-                  <button
-                    className="pharmacy-primary-btn"
-                    onClick={() => setShowForm(!showForm)}
-                  >
-                    + Add Medicine
-                  </button>
+                  <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="pharmacy-cancel-btn qr-action-btn"
+                      onClick={startQRScanner}
+                    >
+                      Scan with Camera
+                    </button>
+
+                    <label
+                      className="pharmacy-cancel-btn qr-action-btn"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {fileScanLoading
+                        ? "Scanning Image..."
+                        : "Upload QR Image"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={scanQRFromImage}
+                        disabled={fileScanLoading}
+                        style={{ display: "none" }}
+                      />
+                    </label>
+
+                    <button
+                      className="pharmacy-primary-btn"
+                      onClick={() => setShowForm(!showForm)}
+                    >
+                      + Add Medicine
+                    </button>
+                  </div>
                 </div>
 
                 {showForm && (
@@ -631,14 +864,426 @@ function PharmacyDashboard({ onLogout }) {
                   onChange={(e) => setSearch(e.target.value)}
                 />
 
+                {(qrLoading ||
+                  qrImage ||
+                  scannerOpen ||
+                  scannedMedicine ||
+                  scanError ||
+                  fileScanLoading) && (
+                  <section className="medicine-qr-panel">
+                    {(qrLoading || fileScanLoading) && (
+                      <div className="qr-loading-state">
+                        <span className="qr-loading-spinner" />
+                        {qrLoading
+                          ? "Generating medicine QR code..."
+                          : "Scanning uploaded QR image..."}
+                      </div>
+                    )}
+
+                    {qrImage && qrMedicine && (
+                      <div className="qr-generated-card">
+                        <div className="qr-image-wrap">
+                          <img
+                            src={qrImage}
+                            alt={`QR code for ${
+                              qrMedicine.medicineName ||
+                              qrMedicine.name ||
+                              "medicine"
+                            }`}
+                            className="qr-generated-image"
+                          />
+                          <span className="qr-image-caption">
+                            MEDICINE QR
+                          </span>
+                        </div>
+
+                        <div className="qr-generated-info">
+                          <span className="qr-eyebrow">
+                            QR CODE GENERATED
+                          </span>
+                          <h3>
+                            {qrMedicine.medicineName ||
+                              qrMedicine.name ||
+                              "Medicine"}
+                          </h3>
+                          <p className="qr-batch-line">
+                            Batch No.{" "}
+                            <strong>
+                              {qrMedicine.batchNumber || "—"}
+                            </strong>
+                          </p>
+                          <p className="qr-helper-text">
+                            Save or print this QR code and attach it to
+                            the corresponding medicine batch.
+                          </p>
+
+                          <div className="qr-action-row">
+                            <button
+                              type="button"
+                              className="qr-print-btn"
+                              onClick={() => window.print()}
+                            >
+                              Print QR
+                            </button>
+
+                            <button
+                              type="button"
+                              className="qr-close-btn"
+                              onClick={() => {
+                                setQrImage("");
+                                setQrMedicine(null);
+                                setScannedMedicine(null);
+                              }}
+                            >
+                              Close
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {scannerOpen && (
+                      <div className="qr-scanner-section">
+                        <div className="qr-section-heading">
+                          <div>
+                            <span className="qr-eyebrow">
+                              MEDIFIND SCANNER
+                            </span>
+                            <h3>Scan Medicine QR Code</h3>
+                          </div>
+
+                          <button
+                            type="button"
+                            className="qr-close-btn"
+                            onClick={closeQRScanner}
+                          >
+                            Close Scanner
+                          </button>
+                        </div>
+
+                        <div
+                          id="medifind-qr-reader"
+                          className="qr-reader-frame"
+                        />
+
+                        <p className="qr-helper-text">
+                          Hold the medicine's QR code in front of the camera.
+                        </p>
+                      </div>
+                    )}
+
+                    {scanError && (
+                      <p className="qr-error-message">{scanError}</p>
+                    )}
+
+                    {scannedMedicine && (
+                      <div className="qr-details-card">
+                        <div className="qr-section-heading">
+                          <div>
+                            <span className="qr-eyebrow">
+                              MEDICINE INFORMATION
+                            </span>
+                            <h3>Medicine Details</h3>
+                          </div>
+
+                          {scannedMedicine.expiryStatus && (
+                            <span
+                              className={`qr-expiry-badge ${
+                                scannedMedicine.expiryStatus === "Expired"
+                                  ? "is-expired"
+                                  : "is-valid"
+                              }`}
+                            >
+                              {scannedMedicine.expiryStatus}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="qr-detail-grid">
+                          <div className="qr-detail-item qr-detail-featured">
+                            <span>Medicine Name</span>
+                            <strong>
+                              {scannedMedicine.medicineName ||
+                                scannedMedicine.name ||
+                                "—"}
+                            </strong>
+                          </div>
+
+                          <div className="qr-detail-item">
+                            <span>Generic Name</span>
+                            <strong>
+                              {scannedMedicine.genericName || "—"}
+                            </strong>
+                          </div>
+
+                          <div className="qr-detail-item">
+                            <span>Category</span>
+                            <strong>
+                              {scannedMedicine.category || "—"}
+                            </strong>
+                          </div>
+
+                          <div className="qr-detail-item">
+                            <span>Manufacturer</span>
+                            <strong>
+                              {scannedMedicine.manufacturer || "—"}
+                            </strong>
+                          </div>
+
+                          <div className="qr-detail-item qr-detail-wide">
+                            <span>Description</span>
+                            <strong>
+                              {scannedMedicine.description || "—"}
+                            </strong>
+                          </div>
+
+                          <div className="qr-detail-item">
+                            <span>Batch Number</span>
+                            <strong>
+                              {scannedMedicine.batchNumber || "—"}
+                            </strong>
+                          </div>
+
+                          <div className="qr-detail-item">
+                            <span>Available Quantity</span>
+                            <strong>
+                              {scannedMedicine.quantity ?? "—"} units
+                            </strong>
+                          </div>
+
+                          <div className="qr-detail-item">
+                            <span>Price</span>
+                            <strong>
+                              Rs. {scannedMedicine.price ?? "—"}
+                            </strong>
+                          </div>
+
+                          <div className="qr-detail-item">
+                            <span>Expiry Date</span>
+                            <strong>
+                              {scannedMedicine.expiryDate
+                                ? String(
+                                    scannedMedicine.expiryDate
+                                  ).slice(0, 10)
+                                : "—"}
+                            </strong>
+                          </div>
+                        </div>
+
+                        {scannedMedicine.pharmacy && (
+                          <div className="qr-pharmacy-details">
+                            <h4>Pharmacy Details</h4>
+
+                            <div className="qr-pharmacy-grid">
+                              <div>
+                                <span>Pharmacy Name</span>
+                                <strong>
+                                  {scannedMedicine.pharmacy.pharmacyName ||
+                                    "—"}
+                                </strong>
+                              </div>
+
+                              <div>
+                                <span>Contact Number</span>
+                                <strong>
+                                  {scannedMedicine.pharmacy.phone || "—"}
+                                </strong>
+                              </div>
+
+                              <div>
+                                <span>Address</span>
+                                <strong>
+                                  {scannedMedicine.pharmacy.address || "—"}
+                                </strong>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          className="qr-close-btn qr-details-close"
+                          onClick={() => setScannedMedicine(null)}
+                        >
+                          Close Details
+                        </button>
+                      </div>
+                    )}
+                  </section>
+                )}
+
                 <MedicineTable
                   medicines={filteredMedicines}
                   onUpdate={updateStock}
                   onDelete={deleteMedicine}
+                  onGenerateQR={generateQR}
                   getStatus={getStatus}
                   getExpiryStatus={getExpiryStatus}
                   getDaysUntilExpiry={getDaysUntilExpiry}
                 />
+              </section>
+            )}
+
+            {/* CUSTOMER INTERESTS */}
+            {activePage === "Customer Interests" && (
+              <section className="pharmacy-content-card">
+                <div className="pharmacy-section-heading">
+                  <div>
+                    <h2>Customer Interests</h2>
+                    <p>
+                      See which medicines customers have saved in their
+                      wishlist.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="pharmacy-primary-btn"
+                    onClick={fetchCustomerInterests}
+                    disabled={interestsLoading}
+                  >
+                    {interestsLoading ? "Refreshing..." : "↻ Refresh"}
+                  </button>
+                </div>
+
+                {interestsError && (
+                  <div className="alert-row">
+                    <div>
+                      <strong>Unable to load interests</strong>
+                      <p>{interestsError}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={fetchCustomerInterests}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+
+                {interestsLoading ? (
+                  <p>Loading customer interests...</p>
+                ) : (
+                  <>
+                    <section className="pharmacy-stats">
+                      <div className="pharmacy-stat-card">
+                        <span>Medicines with Interest</span>
+                        <h2>{customerInterests.length}</h2>
+                        <small>From your inventory</small>
+                      </div>
+
+                      <div className="pharmacy-stat-card">
+                        <span>Total Customer Interests</span>
+                        <h2>{totalCustomerInterests}</h2>
+                        <small>Total wishlist entries</small>
+                      </div>
+
+                      <div className="pharmacy-stat-card warning-card">
+                        <span>Interested Out-of-Stock Medicines</span>
+                        <h2>{interestedOutOfStock}</h2>
+                        <small>May need restocking</small>
+                      </div>
+                    </section>
+
+                    {customerInterests.length === 0 ? (
+                      <div className="pharmacy-empty-interests">
+                        <div className="pharmacy-empty-icon">♡</div>
+                        <h3>No customer interests yet</h3>
+                        <p>
+                          When customers add medicines from your pharmacy
+                          to their wishlist, their interest counts will
+                          appear here.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="customer-interest-list">
+                        {customerInterests.map((item) => {
+                          const matchingMedicine = medicines.find(
+                            (medicine) =>
+                              medicine.id === item.medicineId
+                          );
+
+                          return (
+                            <article
+                              className="customer-interest-card"
+                              key={item.medicineId}
+                            >
+                              <div className="customer-interest-icon">
+                                ♡
+                              </div>
+
+                              <div className="customer-interest-info">
+                                <h3>{item.medicineName}</h3>
+
+                                {item.genericName && (
+                                  <p>Generic: {item.genericName}</p>
+                                )}
+
+                                <small>
+                                  Category: {item.category || "Not specified"}
+                                </small>
+                              </div>
+
+                              <div className="customer-interest-count">
+                                <strong>
+                                  {item.interestedCustomers}
+                                </strong>
+                                <span>
+                                  {item.interestedCustomers === 1
+                                    ? "Customer interested"
+                                    : "Customers interested"}
+                                </span>
+                              </div>
+
+                              <div className="customer-interest-stock">
+                                <span
+                                  className={`stock-status ${
+                                    item.stockStatus === "Out of Stock"
+                                      ? "out"
+                                      : item.stockStatus === "Low Stock"
+                                        ? "low"
+                                        : "available"
+                                  }`}
+                                >
+                                  {item.stockStatus}
+                                </span>
+
+                                <small>
+                                  Available: {item.availableQuantity} units
+                                </small>
+
+                                <small>
+                                  Price: Rs.{" "}
+                                  {Number(
+                                    matchingMedicine?.price || 0
+                                  ).toFixed(2)}
+                                </small>
+                              </div>
+
+                              <div className="customer-interest-expiry">
+                                <small>Expiry Date</small>
+                                <strong>
+                                  {item.expiryDate
+                                    ? String(item.expiryDate).slice(0, 10)
+                                    : "Not available"}
+                                </strong>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="customer-interest-privacy">
+                      <span>ⓘ</span>
+                      <p>
+                        Customer privacy is protected. This page displays
+                        only aggregated wishlist interest counts, not
+                        customer names or personal information.
+                      </p>
+                    </div>
+                  </>
+                )}
               </section>
             )}
 
@@ -705,7 +1350,8 @@ function PharmacyDashboard({ onLogout }) {
 
                           <span
                             className={
-                              getExpiryStatus(medicine.expiryDate) === "Expired"
+                              getExpiryStatus(medicine.expiryDate) ===
+                              "Expired"
                                 ? "expired-label"
                                 : "expiring-label"
                             }
@@ -751,7 +1397,9 @@ function PharmacyDashboard({ onLogout }) {
 
                     {medicines
                       .filter((medicine) => {
-                        const status = getExpiryStatus(medicine.expiryDate);
+                        const status = getExpiryStatus(
+                          medicine.expiryDate
+                        );
                         return (
                           status === "Expired" ||
                           status === "Expiring Soon"
@@ -837,21 +1485,26 @@ function PharmacyDashboard({ onLogout }) {
                 <div className="pharmacy-information-preview">
                   <div>
                     <h3>Pharmacy Information</h3>
-                    <p>Contact the pharmacy before making your visit.</p>
+                    <p>
+                      Contact the pharmacy before making your visit.
+                    </p>
                   </div>
 
                   <div className="pharmacy-preview-details">
                     <span>
-                      ☎ {pharmacyProfile.contactNumber || "Contact number not added"}
+                      ☎ {pharmacyProfile.contactNumber ||
+                        "Contact number not added"}
                     </span>
                     <span>
                       ✉ {pharmacyProfile.email || "Email not added"}
                     </span>
                     <span>
-                      ◷ {pharmacyProfile.openingTime} - {pharmacyProfile.closingTime}
+                      ◷ {pharmacyProfile.openingTime} -{" "}
+                      {pharmacyProfile.closingTime}
                     </span>
                     <span>
-                      ⚑ {pharmacyProfile.location || "Location not added"}
+                      ⚑ {pharmacyProfile.location ||
+                        "Location not added"}
                     </span>
                   </div>
                 </div>
@@ -859,6 +1512,18 @@ function PharmacyDashboard({ onLogout }) {
             )}
           </>
         )}
+
+        <div
+          id="medifind-qr-file-reader"
+          style={{
+            position: "absolute",
+            left: "-10000px",
+            top: 0,
+            width: "1px",
+            height: "1px",
+            overflow: "hidden",
+          }}
+        />
 
         <footer className="pharmacy-footer">
           MediFind Pharmacy Portal · Manage your stock responsibly
@@ -1018,6 +1683,7 @@ function MedicineTable({
   medicines,
   onUpdate,
   onDelete,
+  onGenerateQR,
   getStatus,
   getExpiryStatus,
   getDaysUntilExpiry,
@@ -1072,8 +1738,8 @@ function MedicineTable({
                         medicine.quantity === 0
                           ? "out"
                           : medicine.quantity <= 10
-                          ? "low"
-                          : "available"
+                            ? "low"
+                            : "available"
                       }`}
                     >
                       {getStatus(medicine.quantity)}
@@ -1086,8 +1752,8 @@ function MedicineTable({
                         expiryStatus === "Expired"
                           ? "expired"
                           : expiryStatus === "Expiring Soon"
-                          ? "expiring"
-                          : "valid"
+                            ? "expiring"
+                            : "valid"
                       }`}
                     >
                       {expiryStatus}
@@ -1101,6 +1767,13 @@ function MedicineTable({
 
                   <td>
                     <div className="table-actions">
+                      <button
+                        type="button"
+                        onClick={() => onGenerateQR(medicine)}
+                      >
+                        QR Code
+                      </button>
+
                       <button
                         onClick={() => onUpdate(medicine.id)}
                       >

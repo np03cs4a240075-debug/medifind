@@ -41,6 +41,12 @@ const pharmacySchema = new mongoose.Schema(
       trim: true,
     },
 
+   openingHours: {
+     type: String,
+     default: "",
+     trim: true,
+    },
+
     location: {
       latitude: {
         type: Number,
